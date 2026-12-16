@@ -125,6 +125,8 @@ End-to-end flow aligned with production Account surfaces:
 6. **Sport analysis** — Reps, hold, duration, and sport-specific payloads under `src/lib/sportAnalysis/`.
 7. **Account aggregation** — `src/lib/accountActivityInsights.ts` → Activity list + Insights (range totals, takeaways, trend charts).
 
+**Deep dive (Activity → Insights / charts):** [`docs/account-insights-from-activity.md`](docs/account-insights-from-activity.md) — what each persisted field powers on Account for web/iOS agents.
+
 **Principles**
 
 - **Collect carefully** — On-device pose where possible; cloud rows and storage scoped to the signed-in user (RLS).

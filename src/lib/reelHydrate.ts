@@ -1,5 +1,6 @@
 import type { OpenMoveActivityHydration } from "./loadActivityHydration";
 import { smoothOpenMoveAngleSeries } from "./angleSeriesSmoothing";
+import { buildHudAngleSeriesFromPoses } from "./effects/stats";
 import type {
   AngleSeries,
   JointAngleChart,
@@ -79,6 +80,16 @@ export function resolveSegmentFromHydration(
 
   const charts = normalizeJointCharts(draft.charts, null);
 
+  const activityId = draft.activityId?.trim() || null;
+
+  // Prefer pose-derived display-smoothed series so HUD matches chips / trace.
+  const anglesFromPoses =
+    hasPoses && poses
+      ? (buildHudAngleSeriesFromPoses(poses) as AngleSeries | null)
+      : null;
+  const angles =
+    anglesFromPoses ?? hydrationToAngleSeries(hydration?.angles, true);
+
   const segment: ResolvedSegment = {
     plateUrl,
     durationInFrames,
@@ -87,12 +98,14 @@ export function resolveSegmentFromHydration(
     frameIntervalSec: hydration?.frameIntervalSec ?? null,
     playbackPixelSize: hydration?.playbackPixelSize ?? null,
     visualConfig: (hydration?.visualConfig as VisualOverlayPreset | null) ?? null,
-    angles: hydrationToAngleSeries(hydration?.angles, true),
+    angles,
     sportAnalysisKind: hydration?.sportAnalysisKind ?? null,
     sportAnalysis: hydration?.sportAnalysis ?? null,
     charts,
     chart: charts[0] ?? null,
     overlays: draft.overlays === "on" && hasPoses ? "on" : "off",
+    activityId,
+    matte: null,
   };
 
   return { segment, error: null };

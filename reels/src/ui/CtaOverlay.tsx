@@ -5,14 +5,18 @@ type Props = {
   text: string;
   startFrame: number;
   durationFrames?: number;
+  /** When set (e.g. mid-stack inside a Series), use composition timeline. */
+  compositionFrame?: number;
 };
 
 export const CtaOverlay: React.FC<Props> = ({
   text,
   startFrame,
   durationFrames = 45,
+  compositionFrame,
 }) => {
-  const frame = useCurrentFrame();
+  const local = useCurrentFrame();
+  const frame = compositionFrame ?? local;
   if (!text || frame < startFrame) return null;
 
   const opacity = interpolate(

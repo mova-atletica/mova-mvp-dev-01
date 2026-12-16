@@ -8,13 +8,23 @@ export async function middleware(request: NextRequest) {
   const { pathname } = request.nextUrl;
 
   // Phase A: hide partner surfaces from the public app.
-  // Reel compositor is PartnerGate-only (not linked in nav) — allow it in Phase A.
-  const isReelCompositor =
+  // PartnerGate-only labs (not linked in nav) — allow in Phase A.
+  const isPartnerLab =
     pathname === "/partner/reel-compositor" ||
-    pathname.startsWith("/partner/reel-compositor/");
+    pathname.startsWith("/partner/reel-compositor/") ||
+    pathname === "/partner/frost-lab" ||
+    pathname.startsWith("/partner/frost-lab/") ||
+    pathname === "/partner/frost-lab-mova" ||
+    pathname.startsWith("/partner/frost-lab-mova/") ||
+    pathname === "/partner/dual-stack" ||
+    pathname.startsWith("/partner/dual-stack/") ||
+    pathname === "/partner/geometry-score" ||
+    pathname.startsWith("/partner/geometry-score/") ||
+    pathname.startsWith("/api/partner/frost-lab") ||
+    pathname.startsWith("/api/partner/dual-stack");
   if (
     !PHASE_B_ENABLED &&
-    !isReelCompositor &&
+    !isPartnerLab &&
     (pathname === "/partner" || pathname.startsWith("/partner/"))
   ) {
     const url = request.nextUrl.clone();

@@ -7,6 +7,7 @@ import Image from "next/image";
 import * as Dialog from "@radix-ui/react-dialog";
 import {
   AlertTriangle,
+  Check,
   PanelLeftClose,
   PanelLeftOpen,
   Upload,
@@ -55,7 +56,10 @@ import {
   sideCoverageWarning,
   type BodySide,
 } from "../../lib/sportAnalysis/sideCoverage";
-import type { ActivityPersistAnalysisMeta } from "../../lib/activityPersistMeta";
+import type {
+  ActivityPersistAnalysisMeta,
+  ActivityPersistProgressPhase,
+} from "../../lib/activityPersistMeta";
 import type { SportMetricsSnapshot } from "../../lib/effects/stats";
 import { createClient } from "../../lib/supabase/client";
 import { retryActivitySessionVideo } from "../../lib/persistActivitySession";
@@ -656,6 +660,7 @@ export default function OpenMoveStudio({
   /** Draft Activity title for mini-app / quick-analysis save (defaults from sport). */
   const [miniAppSessionTitleDraft, setMiniAppSessionTitleDraft] = useState("");
   const [saveState, setSaveState] = useState<"idle" | "saving" | "saved">("idle");
+  const [savePhase, setSavePhase] = useState<ActivityPersistProgressPhase | null>(null);
   const pendingSaveRef = useRef(pendingSave);
   pendingSaveRef.current = pendingSave;
   const saveStateRef = useRef(saveState);
@@ -672,6 +677,18 @@ export default function OpenMoveStudio({
     hasCoachAccess,
     hasProAccess,
   } = useAccount();
+
+  const saveProgressLabel = (phase: ActivityPersistProgressPhase | null) => {
+    switch (phase) {
+      case "poses":
+        return "Uploading analysis data…";
+      case "video":
+        return "Uploading video…";
+      case "analysis":
+      default:
+        return "Saving analysis…";
+    }
+  };
   /** Live capture stays a partner tool during beta; everyone else uploads a clip. */
   const canRecordLive = hasCoachAccess;
   const partnerEffectsEnabled = hasCoachAccess;
@@ -1029,6 +1046,7 @@ export default function OpenMoveStudio({
       setPendingSave(null);
       setMiniAppSessionTitleDraft("");
       setSaveState("idle");
+      setSavePhase(null);
       setVideoUploadFailed(false);
 
       const selectedSide = selectedSideForSport(sportAnalysisKind, setup);
@@ -1223,6 +1241,7 @@ export default function OpenMoveStudio({
       miniAppSessionTitleDraft.trim() || activityTitleForScore(pending.score);
 
     setSaveState("saving");
+    setSavePhase("analysis");
     setSaveError(null);
     setVideoUploadFailed(false);
     const res = await onQuickAnalysisComplete?.(pending.score, {
@@ -1230,13 +1249,16 @@ export default function OpenMoveStudio({
       videoBlob: videoBlobRef.current ?? pending.meta.videoBlob,
       videoFileName: videoFileNameRef.current ?? pending.meta.videoFileName,
       sessionTitle,
+      onPersistProgress: (phase) => setSavePhase(phase),
     });
     if (res && (res.error || !res.activityId)) {
       setSaveState("idle");
+      setSavePhase(null);
       setSaveError(SESSION_SAVE_FAILED);
       return;
     }
     setSaveState("saved");
+    setSavePhase(null);
     setSavedSessionTitle(sessionTitle);
     if (res?.activityId) setSavedActivityId(res.activityId);
     if (res?.videoUploadFailed) {
@@ -1260,6 +1282,7 @@ export default function OpenMoveStudio({
     if (!hasProAccess) return;
 
     setVideoRetrying(true);
+    setSavePhase("video");
     setSaveError(null);
     const supabase = createClient();
     const { error } = await retryActivitySessionVideo(supabase, {
@@ -1269,9 +1292,11 @@ export default function OpenMoveStudio({
         videoBlob: blob,
         videoUrl: sessionVideoUrlRef.current,
         videoFileName: videoFileNameRef.current,
+        onPersistProgress: (phase) => setSavePhase(phase),
       },
     });
     setVideoRetrying(false);
+    setSavePhase(null);
     if (error) {
       setVideoUploadFailed(true);
       setSaveError(error);
@@ -1354,6 +1379,8 @@ export default function OpenMoveStudio({
       studioPersistKeyRef.current = current.pendingKey;
       setNamePrompt(null);
       setSavedSessionTitle(title);
+      setSaveState("saving");
+      setSavePhase("analysis");
       setSaveError(null);
       setVideoUploadFailed(false);
       const result = onStudioSessionPersist({
@@ -1369,14 +1396,23 @@ export default function OpenMoveStudio({
               sportAnalysisKind,
             })
           ),
+        onPersistProgress: (phase) => setSavePhase(phase),
       });
       void Promise.resolve(result).then((res) => {
-        if (!res) return;
+        if (!res) {
+          setSaveState("idle");
+          setSavePhase(null);
+          return;
+        }
         if (res.activityId) setSavedActivityId(res.activityId);
         if (res.error || !res.activityId) {
+          setSaveState("idle");
+          setSavePhase(null);
           setSaveError(SESSION_SAVE_FAILED);
           return;
         }
+        setSaveState("saved");
+        setSavePhase(null);
         if (res.videoUploadFailed) {
           setVideoUploadFailed(true);
           setSaveError(
@@ -1389,7 +1425,7 @@ export default function OpenMoveStudio({
         }
       });
     },
-    [onStudioSessionPersist]
+    [onStudioSessionPersist, sportAnalysisKind]
   );
 
   const dismissNamePrompt = useCallback(() => {
@@ -2003,11 +2039,27 @@ export default function OpenMoveStudio({
               <p className="mt-0 text-xs font-normal leading-relaxed text-[color:var(--muted)]">
                 {isHydrated ? (
                   <>Add overlays and export this session.</>
+                ) : saveState === "saving" ? (
+                  <span className="inline-flex items-center gap-1.5">
+                    <Loader2
+                      size={12}
+                      className="shrink-0 animate-spin text-[color:var(--muted-foreground)]"
+                      aria-hidden
+                    />
+                    {saveProgressLabel(savePhase)}
+                  </span>
                 ) : savedSessionTitle ? (
                   saveError ? (
                     <>Add overlays and export when ready.</>
                   ) : (
-                    <>Saved to Activity. Add overlays and export when ready.</>
+                    <span className="inline-flex items-center gap-1.5">
+                      <Check
+                        size={12}
+                        className="shrink-0 text-[color:#10b981]"
+                        aria-hidden
+                      />
+                      Saved to Activity. Add overlays and export when ready.
+                    </span>
                   )
                 ) : embeddedQuickAnalysis ? (
                   <>Upload or record a clip, then analyze.</>
@@ -2279,13 +2331,15 @@ export default function OpenMoveStudio({
                         Save to activity
                       </p>
                       <p className="text-[10px] leading-snug text-[color:var(--muted)]">
-                        {saveState === "saved"
-                          ? videoUploadFailed
-                            ? "Analysis is in Activity, but the video still needs to upload."
-                            : "Saved. Reopen it anytime from your Activity."
-                          : hasProAccess
-                            ? "Name this session, then save your analysis and video clip to Activity."
-                            : "Name this session, then save your analysis to Activity. Upgrade to Pro to keep the recording too."}
+                        {saveState === "saving"
+                          ? saveProgressLabel(savePhase)
+                          : saveState === "saved"
+                            ? videoUploadFailed
+                              ? "Analysis is in Activity, but the video still needs to upload."
+                              : "Saved to Activity. Reopen it anytime from your account."
+                            : hasProAccess
+                              ? "Name this session, then save your analysis and video clip to Activity."
+                              : "Name this session, then save your analysis to Activity. Upgrade to Pro to keep the recording too."}
                       </p>
                       {saveState === "idle" ? (
                         <input
@@ -2311,15 +2365,20 @@ export default function OpenMoveStudio({
                         type="button"
                         onClick={() => void saveAnalysisToActivity()}
                         disabled={saveState !== "idle"}
+                        aria-busy={saveState === "saving"}
                         style={borderAllTheme}
                         className="inline-flex w-full items-center justify-center gap-2 rounded-lg bg-[color:color-mix(in_srgb,var(--foreground)_10%,transparent)] px-3 py-2.5 text-xs font-medium text-[color:var(--foreground)] transition-colors hover:bg-[color:color-mix(in_srgb,var(--foreground)_15%,transparent)] disabled:cursor-default disabled:opacity-60"
                       >
+                        {saveState === "saving" ? (
+                          <Loader2 size={14} className="shrink-0 animate-spin" aria-hidden />
+                        ) : null}
+                        {saveState === "saved" ? (
+                          <Check size={14} className="shrink-0 text-[color:#10b981]" aria-hidden />
+                        ) : null}
                         {saveState === "saved"
-                          ? "Saved to activity"
+                          ? "Saved to Activity"
                           : saveState === "saving"
-                            ? hasProAccess
-                              ? "Saving analysis + video…"
-                              : "Saving analysis…"
+                            ? saveProgressLabel(savePhase)
                             : hasProAccess
                               ? "Save analysis + video"
                               : "Save analysis"}
@@ -2329,10 +2388,16 @@ export default function OpenMoveStudio({
                           type="button"
                           disabled={videoRetrying}
                           onClick={() => void retryFailedVideoUpload()}
+                          aria-busy={videoRetrying}
                           className="inline-flex w-full items-center justify-center gap-2 rounded-lg px-3 py-2.5 text-xs font-medium text-white transition-opacity hover:opacity-90 disabled:opacity-60"
                           style={{ background: "var(--accent,#3b82f6)" }}
                         >
-                          {videoRetrying ? "Retrying video upload…" : "Retry video upload"}
+                          {videoRetrying ? (
+                            <Loader2 size={14} className="shrink-0 animate-spin" aria-hidden />
+                          ) : null}
+                          {videoRetrying
+                            ? saveProgressLabel(savePhase ?? "video")
+                            : "Retry video upload"}
                         </button>
                       ) : null}
                     </div>

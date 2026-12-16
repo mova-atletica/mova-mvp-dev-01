@@ -1,0 +1,47 @@
+{
+  "version": 1,
+  "name": "frost-02-skeleton-peek",
+  "pack": "~/Downloads/mova-scan-truth",
+  "defaults": {
+    "surface": { "blur": 30, "grain": 16, "desat": 0.95, "mono": true },
+    "peek": {
+      "xFrac": 0.5,
+      "yFrac": 0.08,
+      "wFrac": 0.26,
+      "hFrac": 0.45,
+      "source": "skeleton",
+      "blur": 0,
+      "grain": 2,
+      "grade": "none",
+      "gradeStrength": 0
+    },
+    "behind": { "source": "ghost" },
+    "ghost": {
+      "lags": [-24, -16, -8, 0],
+      "spreadPx": 36,
+      "tintStrength": 0.75,
+      "streak": true
+    },
+    "chrome": {
+      "border": 1,
+      "reticle": true,
+      "texts": [
+        { "text": "scan", "xFrac": 0.04, "yFrac": 0.07 },
+        { "text": "truth", "xFrac": 0.04, "yFrac": 0.095 }
+      ]
+    },
+    "invertFrame": false,
+    "hold_s": 0.35
+  },
+  "sequence": [
+    { "angle": "side", "hub": 60 },
+    { "angle": "side", "hub": 150, "invertFrame": true },
+    { "angle": "front", "hub": 100 },
+    {
+      "angle": "front",
+      "hub": 140,
+      "peek": { "source": "clean", "grade": "cyan_orange", "gradeStrength": 0.5 },
+      "behind": { "source": "skeleton" }
+    }
+  ]
+}

@@ -19,6 +19,8 @@ export type EntryPreset = "bottom" | "side" | "sideLeft" | "scale" | "fade";
 export type JointAngleChart = {
   kind: "jointAngle";
   joint: AngleJointKey;
+  /** HUD series stroke (CSS color). Falls back to tone default. */
+  lineColor?: string;
   /** Normalized composition X (falls back to recipe chartX). */
   x?: number;
   /** Normalized composition Y (falls back to recipe chartY + stack). */
@@ -30,6 +32,10 @@ export type JointAngleChart = {
   /** Slide/fade entry direction (same presets as UI device). */
   entry?: EntryPreset;
 };
+
+/** Default HUD line when chart.lineColor is unset. */
+export const DEFAULT_CHART_LINE_COLOR_DARK = "#78dcb0";
+export const DEFAULT_CHART_LINE_COLOR_LIGHT = "#14785a";
 
 export type SegmentChartConfig =
   | null
@@ -81,6 +87,15 @@ export type PoseFrame = {
   keypoints?: PoseKeypoint[];
 };
 
+export type SegmentMatteBind = {
+  activityId: string;
+  fps: number;
+  frameCount: number;
+  enabled: boolean;
+  /** Offline Remotion CLI: HTTP origin serving activity-* matte PNGs. */
+  httpBase?: string | null;
+};
+
 export type ResolvedSegment = {
   plateUrl: string;
   durationInFrames: number;
@@ -98,6 +113,10 @@ export type ResolvedSegment = {
   /** @deprecated Use `charts`. Kept for older props / Studio demos. */
   chart?: SegmentChartConfig;
   overlays: "on" | "off";
+  /** Optional rembg bake bind for person cutout (Generate matte). */
+  matte?: SegmentMatteBind | null;
+  /** Activity id used for matte bake / overlay hydrate (when plate is activity). */
+  activityId?: string | null;
 };
 
 export type RecipeKnobs = {
@@ -136,8 +155,30 @@ export type RecipeKnobs = {
   segmentChartDefaults?: SegmentChartConfig[];
 };
 
+/** Local overlay draft (depth / enable / trace) — not persisted to activity. */
+export type ProductOverlayControls = {
+  layers: Array<{
+    id: string;
+    enabled: boolean;
+    depth: "behind" | "front";
+    traceMode?: "realtime" | "finished";
+    verticalOffset?: number;
+    config: Record<string, unknown>;
+  }>;
+  chartsDepth: "behind" | "front";
+  uiDeviceDepth?: "behind" | "front";
+  plateBrightness: number;
+  plateContrast: number;
+  plateGradeMode?: "static" | "timedRamp" | "rightElbow";
+  /** Snapshot-only finished modes for PNG cover */
+  snapshotFinishedTrace?: boolean;
+  snapshotFinishedCharts?: boolean;
+};
+
 export type ProductInUseProps = RecipeKnobs & {
   segments: ResolvedSegment[];
+  /** When set, replaces segment.visualConfig for paint (local draft). */
+  overlayControls?: ProductOverlayControls | null;
 };
 
 export const COMP_WIDTH = 1080;

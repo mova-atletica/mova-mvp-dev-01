@@ -1,10 +1,31 @@
 import React from "react";
 import { Composition, staticFile } from "remotion";
 import { ProductInUse } from "./ProductInUse";
-import { recipeToDefaultProps, RECIPES } from "./defaults";
+import { recipeToDefaultProps, RECIPES, DEMO_ANGLES } from "./defaults";
 import type { ProductInUseProps, ResolvedSegment } from "./types";
 import { COMP_HEIGHT, COMP_WIDTH, DEFAULT_FPS } from "./types";
-import { DEMO_ANGLES } from "./defaults";
+import {
+  SlinkPullupReel,
+  type SlinkPullupReelProps,
+} from "./slink/SlinkPullupReel";
+import {
+  SLINK_DURATION_FRAMES,
+  SLINK_FPS,
+} from "./slink/timeline";
+import {
+  DualStackPlank,
+  DEFAULT_DUAL_STACK_SLIDES,
+  dualStackTotalFrames,
+  type DualStackPlankProps,
+} from "./plankDuo/DualStackPlank";
+import {
+  GeometryScore,
+  GEOMETRY_SCORE_HEIGHT,
+  GEOMETRY_SCORE_WIDTH,
+  geometryScoreDurationFrames,
+  type GeometryScoreProps,
+} from "./geometryScore/GeometryScore";
+import { defaultGeometryScoreRecipe } from "../../src/lib/geometryScore/defaults";
 
 /** Resolve local public files only when a non-empty relative path is set. */
 function resolvePublicSrc(src: string | undefined): string {
@@ -13,6 +34,8 @@ function resolvePublicSrc(src: string | undefined): string {
     src.startsWith("http") ||
     src.startsWith("blob:") ||
     src.startsWith("data:") ||
+    src.startsWith("file:") ||
+    src.startsWith("sequence:") ||
     src.startsWith("/static-")
   ) {
     return src;
@@ -88,6 +111,39 @@ export const RemotionRoot: React.FC = () => {
     )
   );
 
+  const slinkDefaults: SlinkPullupReelProps = {
+    plateFramesDir: "plate-frames",
+    plateCount: 843,
+    chinPlateFrame: 205,
+    naturalRepFrames: 61,
+    audioSrc: "slink-loop.wav",
+    poses: [],
+    angles: DEMO_ANGLES,
+    charts: [
+      {
+        kind: "jointAngle",
+        joint: "leftElbowAngles",
+        lineColor: "#00ff00",
+        x: 0.55,
+        y: 0.15,
+      },
+      {
+        kind: "jointAngle",
+        joint: "rightElbowAngles",
+        lineColor: "#00ff00",
+        x: 0.14,
+        y: 0.28,
+      },
+    ],
+    matte: {
+      activityId: "b7565819-25b1-47d0-bbaa-00c6d091d4cd",
+      fps: 30,
+      frameCount: 843,
+      enabled: false,
+      httpBase: "remotion-public",
+    },
+  };
+
   return (
     <>
       <Composition
@@ -119,6 +175,66 @@ export const RemotionRoot: React.FC = () => {
           return {
             durationInFrames: durationFromProps(p),
             fps: p.fps || DEFAULT_FPS,
+          };
+        }}
+      />
+      <Composition
+        id="SlinkPullupReel"
+        component={SlinkPullupReel}
+        durationInFrames={SLINK_DURATION_FRAMES}
+        fps={SLINK_FPS}
+        width={COMP_WIDTH}
+        height={COMP_HEIGHT}
+        defaultProps={slinkDefaults}
+      />
+      <Composition
+        id="DualStackPlank"
+        component={DualStackPlank}
+        durationInFrames={dualStackTotalFrames(DEFAULT_DUAL_STACK_SLIDES)}
+        fps={DEFAULT_FPS}
+        // Two 16:9 bands → 8:9 (Figma DualStack)
+        width={1920}
+        height={2160}
+        defaultProps={
+          {
+            slides: DEFAULT_DUAL_STACK_SLIDES,
+          } satisfies DualStackPlankProps
+        }
+        calculateMetadata={async ({ props }) => {
+          const p = props as DualStackPlankProps;
+          return {
+            durationInFrames: dualStackTotalFrames(p.slides ?? []),
+            fps: DEFAULT_FPS,
+            width: 1920,
+            height: 2160,
+          };
+        }}
+      />
+      <Composition
+        id="GeometryScore"
+        component={GeometryScore}
+        durationInFrames={geometryScoreDurationFrames(4, DEFAULT_FPS)}
+        fps={DEFAULT_FPS}
+        width={GEOMETRY_SCORE_WIDTH}
+        height={GEOMETRY_SCORE_HEIGHT}
+        defaultProps={
+          {
+            plateUrl: "",
+            primitives: [],
+            sound: defaultGeometryScoreRecipe().sound,
+            hud: defaultGeometryScoreRecipe().hud,
+          } satisfies GeometryScoreProps
+        }
+        calculateMetadata={async ({ props }) => {
+          const p = props as GeometryScoreProps;
+          return {
+            durationInFrames: geometryScoreDurationFrames(
+              p.sound?.scrubDurationSec ?? 4,
+              DEFAULT_FPS
+            ),
+            fps: DEFAULT_FPS,
+            width: GEOMETRY_SCORE_WIDTH,
+            height: GEOMETRY_SCORE_HEIGHT,
           };
         }}
       />

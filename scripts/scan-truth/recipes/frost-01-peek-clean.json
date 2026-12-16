@@ -1,0 +1,45 @@
+{
+  "version": 1,
+  "name": "frost-01-peek-clean",
+  "pack": "~/Downloads/mova-scan-truth",
+  "defaults": {
+    "surface": { "blur": 34, "grain": 14, "desat": 0.92, "mono": true },
+    "peek": {
+      "xFrac": 0.48,
+      "yFrac": 0.1,
+      "wFrac": 0.3,
+      "hFrac": 0.4,
+      "source": "clean",
+      "blur": 0,
+      "grain": 4,
+      "grade": "warm",
+      "gradeStrength": 0.35
+    },
+    "behind": { "source": "ghost" },
+    "ghost": {
+      "lags": [-18, -12, -6, 0],
+      "spreadPx": 28,
+      "tintStrength": 0.7,
+      "streak": true
+    },
+    "chrome": {
+      "border": 2,
+      "reticle": true,
+      "texts": [
+        { "text": "who", "xFrac": 0.04, "yFrac": 0.06 },
+        { "text": "are", "xFrac": 0.04, "yFrac": 0.085 },
+        { "text": "you", "xFrac": 0.04, "yFrac": 0.11 }
+      ]
+    },
+    "invertFrame": false,
+    "hold_s": 0.4
+  },
+  "sequence": [
+    { "angle": "side", "hub": 60 },
+    { "angle": "side", "hub": 120 },
+    { "angle": "side", "hub": 180 },
+    { "angle": "front", "hub": 100 },
+    { "angle": "front", "hub": 160 },
+    { "angle": "front", "hub": 220 }
+  ]
+}

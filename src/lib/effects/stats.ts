@@ -82,6 +82,11 @@ export interface StatsConfig {
    * Missing => 0.5.
    */
   jointAngleChartVerticalOffset?: number;
+  /**
+   * Plot height as a fraction of the safe-zone height (0.08–0.5).
+   * Missing => 0.25 (legacy default).
+   */
+  jointAngleChartHeight?: number;
 
   /** Text-only metrics chips overlay (preview/export parity; max 3 rendered). */
   showMetricChips?: boolean;
@@ -150,6 +155,8 @@ export interface MobilityGeometryArc {
   lineStyle?: MobilityGeometryLineStyle;
   arcRadius?: number;
   opacity?: number;
+  /** Draw the complementary sweep (other side of the joint angle). */
+  invert?: boolean;
 }
 
 export type MetricChipKind =
@@ -274,7 +281,10 @@ function getAngleSeriesForJoint(poses: any[], jointName: string): number[] {
 }
 
 /** Display-smoothed per-joint series for overlay labels and ROM (cached per poses array). */
-function getSmoothedDisplayAngleSeriesForJoint(poses: any[], jointName: string): number[] {
+export function getSmoothedDisplayAngleSeriesForJoint(
+  poses: any[],
+  jointName: string
+): number[] {
   let byJoint = smoothedDisplayAngleSeriesCache.get(poses);
   if (!byJoint) {
     byJoint = new Map();
@@ -289,6 +299,64 @@ function getSmoothedDisplayAngleSeriesForJoint(poses: any[], jointName: string):
   const smoothed = smoothAngleSeries(raw, DISPLAY_ANGLE_SMOOTH_PRESET);
   byJoint.set(jointName, smoothed);
   return smoothed;
+}
+
+/** Pose joint id → HUD AngleSeries key (parity with overlay chips / trace). */
+const POSE_JOINT_TO_HUD_KEY: Record<
+  string,
+  | "leftKneeAngles"
+  | "rightKneeAngles"
+  | "leftHipAngles"
+  | "rightHipAngles"
+  | "leftElbowAngles"
+  | "rightElbowAngles"
+  | "leftShoulderAbdAngles"
+  | "rightShoulderAbdAngles"
+> = {
+  left_knee: "leftKneeAngles",
+  right_knee: "rightKneeAngles",
+  left_hip: "leftHipAngles",
+  right_hip: "rightHipAngles",
+  left_elbow: "leftElbowAngles",
+  right_elbow: "rightElbowAngles",
+  left_shoulder: "leftShoulderAbdAngles",
+  right_shoulder: "rightShoulderAbdAngles",
+};
+
+/**
+ * Build HUD chart series from the same pose → display-smoothed path as
+ * joint-angle chips / joint-angle-trace (not the stored activity angle arrays).
+ */
+export function buildHudAngleSeriesFromPoses(poses: any[]): {
+  leftKneeAngles: (number | null)[];
+  rightKneeAngles: (number | null)[];
+  leftHipAngles: (number | null)[];
+  rightHipAngles: (number | null)[];
+  leftElbowAngles: (number | null)[];
+  rightElbowAngles: (number | null)[];
+  leftShoulderAbdAngles: (number | null)[];
+  rightShoulderAbdAngles: (number | null)[];
+  trunkAngles: (number | null)[];
+} | null {
+  if (!Array.isArray(poses) || poses.length === 0) return null;
+  const n = poses.length;
+  const empty = () => Array.from({ length: n }, () => null as number | null);
+  const out = {
+    leftKneeAngles: empty(),
+    rightKneeAngles: empty(),
+    leftHipAngles: empty(),
+    rightHipAngles: empty(),
+    leftElbowAngles: empty(),
+    rightElbowAngles: empty(),
+    leftShoulderAbdAngles: empty(),
+    rightShoulderAbdAngles: empty(),
+    trunkAngles: empty(),
+  };
+  for (const [poseJoint, hudKey] of Object.entries(POSE_JOINT_TO_HUD_KEY)) {
+    const series = getSmoothedDisplayAngleSeriesForJoint(poses, poseJoint);
+    out[hudKey] = series.map((v) => (Number.isFinite(v) ? v : null));
+  }
+  return out;
 }
 
 /** User-space width/height (undo ctx.scale so layout matches video drawImage coords). */
@@ -424,9 +492,13 @@ export function renderJointAngleChart(
   const jointA = config.jointAngleChartJointA;
   if (!jointA) return;
 
-  const secondOn = config.jointAngleChartSecondSeries !== false;
+  // Prefer dual series when B is valid; otherwise still draw A (don't no-op the whole chart).
   const jointB = config.jointAngleChartJointB;
-  if (secondOn && (!jointB || jointB === jointA)) return;
+  const secondOn =
+    config.jointAngleChartSecondSeries !== false &&
+    typeof jointB === "string" &&
+    jointB.length > 0 &&
+    jointB !== jointA;
 
   const rawA = getAngleSeriesForJoint(poses, jointA);
   const rawB = secondOn && jointB ? getAngleSeriesForJoint(poses, jointB) : null;
@@ -441,7 +513,12 @@ export function renderJointAngleChart(
   const safeZone = getSafeZoneForStats(logicalW, logicalH, config);
 
   const plotW = safeZone.safeWidth * 0.72;
-  const plotH = safeZone.safeHeight * 0.25;
+  const heightFracRaw = config.jointAngleChartHeight;
+  const heightFrac =
+    typeof heightFracRaw === "number" && Number.isFinite(heightFracRaw)
+      ? Math.max(0.08, Math.min(0.5, heightFracRaw))
+      : 0.25;
+  const plotH = safeZone.safeHeight * heightFrac;
   const plotLeft = safeZone.centerX - plotW / 2;
   const verticalOffsetRaw = config.jointAngleChartVerticalOffset;
   const verticalOffset =
@@ -1130,17 +1207,20 @@ function drawMobilityAngleArc(
   a: MobilityPoint,
   b: MobilityPoint,
   c: MobilityPoint,
-  radiusPx: number
+  radiusPx: number,
+  /** When true, draw the complementary sweep (other side of the angle). */
+  invert = false
 ) {
   const r = Math.max(8, radiusPx);
   const start = Math.atan2(a.y - b.y, a.x - b.x);
   let end = Math.atan2(c.y - b.y, c.x - b.x);
   while (end < start) end += Math.PI * 2;
-  if (end - start > Math.PI) {
-    const tmp = end;
-    end = start + Math.PI * 2;
+  const span = end - start;
+  // Default: minor (interior) arc. Invert: major / opposite side.
+  const takeLongWay = invert ? span <= Math.PI : span > Math.PI;
+  if (takeLongWay) {
     ctx.beginPath();
-    ctx.arc(b.x, b.y, r, tmp, end);
+    ctx.arc(b.x, b.y, r, end, start + Math.PI * 2);
   } else {
     ctx.beginPath();
     ctx.arc(b.x, b.y, r, start, end);
@@ -1270,7 +1350,7 @@ export function renderMobilityGeometry(
     ctx.lineWidth = Math.max(1, lineWidth * scale);
     ctx.lineCap = lineStyle === 'dotted' ? 'round' : 'butt';
     applyMobilityLineStyle(ctx, lineStyle);
-    drawMobilityAngleArc(ctx, a, b, c, arcRadius);
+    drawMobilityAngleArc(ctx, a, b, c, arcRadius, Boolean(arc.invert));
     ctx.restore();
   }
 }

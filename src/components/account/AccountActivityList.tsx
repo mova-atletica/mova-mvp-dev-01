@@ -317,29 +317,21 @@ export default function AccountActivityList() {
 
               {pageCount > 1 ? (
                 <div className="flex items-center justify-between gap-3 pt-1">
-                  <button
-                    type="button"
-                    onClick={() => setPage((prev) => Math.max(0, prev - 1))}
+                  <ActivityPageNavButton
+                    label={t("account.activityPagePrev")}
                     disabled={safePage === 0}
-                    style={borderAllTheme}
-                    className="rounded-lg px-3 py-1.5 text-xs font-medium text-[color:var(--foreground)] disabled:opacity-40"
-                  >
-                    {t("account.activityPagePrev")}
-                  </button>
+                    onClick={() => setPage((prev) => Math.max(0, prev - 1))}
+                  />
                   <p className="text-xs tabular-nums text-[color:var(--muted-foreground)]">
                     {t("account.activityPageStatus")
                       .replace("{current}", String(safePage + 1))
                       .replace("{total}", String(pageCount))}
                   </p>
-                  <button
-                    type="button"
-                    onClick={() => setPage((prev) => Math.min(pageCount - 1, prev + 1))}
+                  <ActivityPageNavButton
+                    label={t("account.activityPageNext")}
                     disabled={safePage >= pageCount - 1}
-                    style={borderAllTheme}
-                    className="rounded-lg px-3 py-1.5 text-xs font-medium text-[color:var(--foreground)] disabled:opacity-40"
-                  >
-                    {t("account.activityPageNext")}
-                  </button>
+                    onClick={() => setPage((prev) => Math.min(pageCount - 1, prev + 1))}
+                  />
                 </div>
               ) : null}
             </>
@@ -355,6 +347,39 @@ export default function AccountActivityList() {
         target={studioTarget}
       />
     </>
+  );
+}
+
+function ActivityPageNavButton({
+  label,
+  disabled,
+  onClick,
+}: {
+  label: string;
+  disabled: boolean;
+  onClick: () => void;
+}) {
+  const [hovered, setHovered] = useState(false);
+
+  return (
+    <button
+      type="button"
+      onClick={onClick}
+      disabled={disabled}
+      onMouseEnter={() => setHovered(true)}
+      onMouseLeave={() => setHovered(false)}
+      style={{
+        border: `1px solid ${!disabled && hovered ? "#10b981" : "var(--border-secondary)"}`,
+        backgroundColor:
+          !disabled && hovered
+            ? "color-mix(in srgb, var(--foreground) 6%, transparent)"
+            : "transparent",
+        transition: "border-color 150ms ease, background-color 150ms ease",
+      }}
+      className="rounded-lg px-3 py-1.5 text-xs font-medium text-[color:var(--foreground)] disabled:pointer-events-none disabled:opacity-40"
+    >
+      {label}
+    </button>
   );
 }
 

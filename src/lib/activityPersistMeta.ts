@@ -3,6 +3,9 @@ import type { SportAnalysisKind } from "./sportAnalysis/pullUpsTypes";
 import type { LeaderboardScorePayload } from "../types/account";
 import type { VisualOverlayPreset } from "./visualOverlayPreset";
 
+/** Phases reported while persisting an activity session to Supabase. */
+export type ActivityPersistProgressPhase = "analysis" | "poses" | "video";
+
 /** Extra payload passed with mini-app / studio session saves for Day 4.5 replay. */
 export interface ActivityPersistAnalysisMeta {
   videoUrl?: string | null;
@@ -29,6 +32,8 @@ export interface ActivityPersistAnalysisMeta {
   sessionTitle?: string | null;
   /** Open Move overlay preset snapshot. */
   visualConfig?: VisualOverlayPreset | null;
+  /** Optional UI progress for create → poses → video. */
+  onPersistProgress?: (phase: ActivityPersistProgressPhase) => void;
 }
 
 export type ActivitySavePersistResult = {

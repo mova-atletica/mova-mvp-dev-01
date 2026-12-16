@@ -26,7 +26,8 @@ export function frameSourceSize(frame: CanvasImageSource): { w: number; h: numbe
  */
 export function copyFrameToCanvas(
   canvasRef: { current: HTMLCanvasElement | null },
-  frame: CanvasImageSource
+  frame: CanvasImageSource,
+  opts?: { filter?: string }
 ): HTMLCanvasElement | null {
   const { w, h } = frameSourceSize(frame);
   if (w < 1 || h < 1) return canvasRef.current;
@@ -44,7 +45,9 @@ export function copyFrameToCanvas(
   ctx.setTransform(1, 0, 0, 1, 0, 0);
   ctx.clearRect(0, 0, w, h);
   try {
+    if (opts?.filter) ctx.filter = opts.filter;
     ctx.drawImage(frame, 0, 0, w, h);
+    if (opts?.filter) ctx.filter = "none";
   } catch {
     return canvas;
   }

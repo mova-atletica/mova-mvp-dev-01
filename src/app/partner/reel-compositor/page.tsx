@@ -1,9 +1,23 @@
 "use client";
 
-import { Player } from "@remotion/player";
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { Player, type PlayerRef } from "@remotion/player";
+import {
+  useCallback,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+  type ReactNode,
+} from "react";
+import { flushSync } from "react-dom";
+import ExportPanelSelect from "../../../components/ExportPanelSelect";
 import PartnerGate from "../../../components/partner/PartnerGate";
 import { useAccount } from "../../../contexts/MockAuthContext";
+import {
+  fetchMatteBatchStatus,
+  startMatteBatch,
+  type MatteBatchProgress,
+} from "../../../lib/frostLab/activityMatteCache";
 import { loadActivityHydration } from "../../../lib/loadActivityHydration";
 import {
   resolveSegmentFromHydration,
@@ -13,6 +27,17 @@ import { createClient } from "../../../lib/supabase/client";
 import { useAccountActivityFeed } from "../../../lib/useAccountActivityFeed";
 import { ProductInUse } from "../../../../reels/src/ProductInUse";
 import { RECIPES, recipeToDefaultProps, type RecipeId } from "../../../../reels/src/defaults";
+import {
+  defaultOverlayControls,
+  hydrateOverlayControls,
+  OVERLAY_LAYER_LABELS,
+  type OverlayDepth,
+  type OverlayLayerDraft,
+  type OverlayLayerId,
+  type PlateGradeMode,
+  type ReelOverlayControls,
+  type TraceMode,
+} from "../../../../reels/src/overlayControls";
 import type {
   AngleJointKey,
   ChartGlassTone,
@@ -43,6 +68,7 @@ import {
   CHART_Y_MAX,
   CHART_Y_MIN,
   DEFAULT_CHART_H,
+  DEFAULT_CHART_LINE_COLOR_DARK,
   DEFAULT_CHART_W,
   DEFAULT_CHART_X,
   DEFAULT_CHART_Y,
@@ -136,7 +162,8 @@ function ReelCompositorInner() {
       }
     ),
   ]);
-  const [uiSrc, setUiSrc] = useState("/reels/ui.mp4");
+  /** Empty = use hydrated activity plate in the device PiP. */
+  const [uiSrc, setUiSrc] = useState("");
   const [uiLabel, setUiLabel] = useState<string | null>(null);
   const blobUrlsRef = useRef<string[]>([]);
   const [status, setStatus] = useState<string | null>(null);
@@ -144,12 +171,122 @@ function ReelCompositorInner() {
   const [inputProps, setInputProps] = useState<ProductInUseProps | null>(null);
   const [exporting, setExporting] = useState(false);
   const [exportProgress, setExportProgress] = useState(0);
+  const [exportingPng, setExportingPng] = useState(false);
+  const [overlayControls, setOverlayControls] = useState<ReelOverlayControls>(
+    () => defaultOverlayControls()
+  );
+  const [matteEnabled, setMatteEnabled] = useState(false);
+  const [matteProgress, setMatteProgress] = useState<MatteBatchProgress | null>(
+    null
+  );
+  const [matteBusy, setMatteBusy] = useState(false);
+  const [pngFinishedTrace, setPngFinishedTrace] = useState(true);
+  const [pngFinishedCharts, setPngFinishedCharts] = useState(true);
+  /** Briefly true while capturing cover PNG so finished-trace/HUD apply in Player. */
+  const [pngSnapshot, setPngSnapshot] = useState(false);
+  /** Mount offscreen 1080×1920 Player for true-res PNG (not the tiny preview). */
+  const [fullResCapture, setFullResCapture] = useState(false);
+  const playerRef = useRef<PlayerRef>(null);
+  const fullResPlayerRef = useRef<PlayerRef>(null);
+  const mattePollRef = useRef<ReturnType<typeof setInterval> | null>(null);
 
   useEffect(() => {
     return () => {
       for (const url of blobUrlsRef.current) URL.revokeObjectURL(url);
+      if (mattePollRef.current) clearInterval(mattePollRef.current);
     };
   }, []);
+
+  const patchOverlay = (patch: Partial<ReelOverlayControls>) => {
+    setOverlayControls((c) => ({ ...c, ...patch }));
+  };
+
+  const patchOverlayLayer = (
+    id: OverlayLayerId,
+    patch: Partial<OverlayLayerDraft>
+  ) => {
+    setOverlayControls((c) => ({
+      ...c,
+      layers: c.layers.map((l) => (l.id === id ? { ...l, ...patch } : l)),
+    }));
+  };
+
+  const patchTraceConfig = (patch: Record<string, unknown>) => {
+    setOverlayControls((c) => ({
+      ...c,
+      layers: c.layers.map((l) =>
+        l.id === "joint-angle-trace"
+          ? {
+              ...l,
+              config: { ...l.config, ...patch },
+              verticalOffset:
+                typeof patch.jointAngleChartVerticalOffset === "number"
+                  ? (patch.jointAngleChartVerticalOffset as number)
+                  : l.verticalOffset,
+            }
+          : l
+      ),
+    }));
+  };
+
+  const stopMattePoll = () => {
+    if (mattePollRef.current) {
+      clearInterval(mattePollRef.current);
+      mattePollRef.current = null;
+    }
+  };
+
+  const generateMatte = async () => {
+    const draft = drafts[0];
+    const activityId = draft?.activityId?.trim();
+    const plateUrl =
+      inputProps?.segments?.[0]?.plateUrl ||
+      (draft?.source === "media" ? draft.plateSrc : "");
+    if (!activityId) {
+      setStatus("Pick an activity before generating matte");
+      return;
+    }
+    if (!plateUrl) {
+      setStatus("Hydrate first so the plate URL is available for matte bake");
+      return;
+    }
+    setMatteBusy(true);
+    setStatus("Starting person matte bake…");
+    stopMattePoll();
+    try {
+      const started = await startMatteBatch({ activityId, videoUrl: plateUrl });
+      setMatteProgress(started);
+      setMatteEnabled(true);
+      if (started.status === "done") {
+        setStatus(
+          `Matte ready · ${started.done}/${started.total} @ ${started.fps?.toFixed?.(1) ?? started.fps}fps`
+        );
+        setMatteBusy(false);
+        return;
+      }
+      mattePollRef.current = setInterval(() => {
+        void fetchMatteBatchStatus(activityId).then((st) => {
+          setMatteProgress(st);
+          if (st.status === "done") {
+            stopMattePoll();
+            setMatteBusy(false);
+            setStatus(
+              `Matte ready · ${st.done}/${st.total} @ ${st.fps?.toFixed?.(1) ?? st.fps}fps`
+            );
+          } else if (st.status === "error") {
+            stopMattePoll();
+            setMatteBusy(false);
+            setStatus(`Matte bake failed: ${st.error ?? "unknown"}`);
+          } else if (st.status === "running") {
+            setStatus(`Baking matte… ${st.done}/${st.total}`);
+          }
+        });
+      }, 2000);
+    } catch (e) {
+      setMatteBusy(false);
+      setStatus(e instanceof Error ? e.message : "Matte bake failed");
+    }
+  };
 
   const trackBlob = (url: string) => {
     blobUrlsRef.current.push(url);
@@ -261,13 +398,28 @@ function ReelCompositorInner() {
       }
 
       const base = recipeToDefaultProps(knobs, resolved);
+      const activityPlate = resolved[0]?.plateUrl?.trim() || "";
       const props: ProductInUseProps = {
         ...base,
         ...knobs,
-        uiSrc: uiSrc.trim() || "/reels/ui.mp4",
+        // Custom upload/path wins; otherwise mirror the clean activity plate.
+        uiSrc: uiSrc.trim() || activityPlate || "/reels/ui.mp4",
         segments: resolved,
       };
       setInputProps(props);
+      setOverlayControls(
+        hydrateOverlayControls(resolved[0]?.visualConfig ?? null, null)
+      );
+      // Refresh matte status if we already baked this activity
+      const aid = drafts[0]?.activityId?.trim();
+      if (aid) {
+        void fetchMatteBatchStatus(aid).then((st) => {
+          setMatteProgress(st);
+          if (st.status === "done" && st.total > 0) {
+            setMatteEnabled(true);
+          }
+        });
+      }
       setStatus(
         notes.length
           ? `Ready · ${notes.join(" · ")}`
@@ -290,25 +442,76 @@ function ReelCompositorInner() {
 
   const liveProps = useMemo(() => {
     if (!inputProps) return null;
+    const bakeAvailable =
+      Boolean(matteProgress) &&
+      (matteProgress!.status === "done" ||
+        (matteProgress!.status === "running" &&
+          (matteProgress!.done ?? 0) > 0)) &&
+      (matteProgress!.done ?? 0) > 0;
+
+    // Person cutout is required for "behind person" HUD / FX / device. Auto-engage
+    // the matte stack when the bake is ready and depth asks for it.
+    const wantsBehindStack =
+      overlayControls.chartsDepth === "behind" ||
+      overlayControls.uiDeviceDepth === "behind" ||
+      overlayControls.layers.some(
+        (l) => l.enabled && l.depth === "behind"
+      );
+    const useMatte =
+      bakeAvailable && (matteEnabled || wantsBehindStack);
+
     const segments: ResolvedSegment[] = inputProps.segments.map((s, i) => {
       const draft = drafts[i];
       if (!draft) return s;
       const overlays: "on" | "off" =
         draft.overlays === "on" && (s.poses?.length ?? 0) > 0 ? "on" : "off";
+      const activityId = draft.activityId?.trim() || s.activityId || null;
+      const matte =
+        useMatte && activityId
+          ? {
+              activityId,
+              fps: matteProgress!.fps > 0 ? matteProgress!.fps : 30,
+              frameCount: Math.max(1, matteProgress!.done),
+              enabled: true,
+            }
+          : null;
       return {
         ...s,
         charts: draft.charts,
         chart: draft.charts[0] ?? null,
         overlays,
+        activityId,
+        matte,
       };
     });
+    const activityPlate = segments[0]?.plateUrl?.trim() || "";
     return {
       ...inputProps,
       ...knobs,
-      uiSrc: uiSrc.trim() || inputProps.uiSrc,
+      uiSrc:
+        uiSrc.trim() ||
+        activityPlate ||
+        inputProps.uiSrc ||
+        "/reels/ui.mp4",
       segments,
+      overlayControls: {
+        ...overlayControls,
+        snapshotFinishedTrace: pngSnapshot && pngFinishedTrace,
+        snapshotFinishedCharts: pngSnapshot && pngFinishedCharts,
+      },
     };
-  }, [inputProps, knobs, uiSrc, drafts]);
+  }, [
+    inputProps,
+    knobs,
+    uiSrc,
+    drafts,
+    overlayControls,
+    matteEnabled,
+    matteProgress,
+    pngSnapshot,
+    pngFinishedTrace,
+    pngFinishedCharts,
+  ]);
 
   const propsJson = useMemo(
     () => (liveProps ? JSON.stringify(liveProps, null, 2) : ""),
@@ -349,7 +552,12 @@ function ReelCompositorInner() {
           defaultProps: liveProps,
         },
         inputProps: liveProps,
-        allowHtmlInCanvas: true,
+        // Force software DOM composer so <canvas> plate pixels are drawImage'd.
+        // Chromium drawElementImage (allowHtmlInCanvas) often yields black frames
+        // for our HTML5→canvas plate while Mediabunny audio still encodes.
+        allowHtmlInCanvas: false,
+        licenseKey: "free-license",
+        delayRenderTimeoutInMilliseconds: 120_000,
         onProgress: ({ progress }) => {
           setExportProgress(Math.round((progress ?? 0) * 100));
         },
@@ -366,6 +574,58 @@ function ReelCompositorInner() {
       setStatus(e instanceof Error ? e.message : "Export failed");
     } finally {
       setExporting(false);
+    }
+  };
+
+  const exportPngCover = async () => {
+    if (!liveProps) return;
+    const preview = playerRef.current;
+    if (!preview) {
+      setStatus("Player not ready — hydrate & preview first");
+      return;
+    }
+    setExportingPng(true);
+    setStatus("Capturing cover PNG at 1080×1920…");
+    const frame = Math.min(
+      Math.max(0, preview.getCurrentFrame()),
+      durationInFrames - 1
+    );
+    try {
+      flushSync(() => {
+        setPngSnapshot(true);
+        setFullResCapture(true);
+      });
+      // Wait for offscreen Player mount + first paint
+      await new Promise((r) => requestAnimationFrame(() => r(null)));
+      await new Promise((r) => setTimeout(r, 400));
+      const full = fullResPlayerRef.current;
+      if (!full) throw new Error("Full-res capture player failed to mount");
+      full.pause();
+      full.seekTo(frame);
+      const { capturePlayerPng } = await import(
+        "../../../../reels/src/helpers/capturePlayerPng"
+      );
+      const blob = await capturePlayerPng({
+        player: full,
+        width: COMP_WIDTH,
+        height: COMP_HEIGHT,
+        settleFrames: 12,
+      });
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement("a");
+      a.href = url;
+      a.download = `mova-cover-${recipeId}-f${frame}.png`;
+      a.click();
+      URL.revokeObjectURL(url);
+      setStatus(
+        `Downloaded cover PNG @ frame ${frame} (${Math.round(blob.size / 1024)}KB)`
+      );
+    } catch (e) {
+      setStatus(e instanceof Error ? e.message : "PNG export failed");
+    } finally {
+      setPngSnapshot(false);
+      setFullResCapture(false);
+      setExportingPng(false);
     }
   };
 
@@ -390,15 +650,18 @@ function ReelCompositorInner() {
         <div className="mt-8 flex flex-col gap-6 lg:flex-row lg:items-start">
           <div className="min-w-0 flex-1 space-y-4">
             <label className="block text-sm">
-              <span className="text-[color:var(--muted-foreground)]">Recipe</span>
-              <select
-                className={field}
+              <span className="mb-1 block text-[color:var(--muted-foreground)]">
+                Recipe
+              </span>
+              <ExportPanelSelect
+                aria-label="Recipe"
                 value={recipeId}
-                onChange={(e) => onRecipeChange(e.target.value as RecipeId)}
-              >
-                <option value="reel-01">reel-01 — Product insert</option>
-                <option value="reel-02">reel-02 — Two-set story</option>
-              </select>
+                onSelect={(v) => onRecipeChange(v as RecipeId)}
+                options={[
+                  { value: "reel-01", label: "reel-01 — Product insert" },
+                  { value: "reel-02", label: "reel-02 — Two-set story" },
+                ]}
+              />
             </label>
 
             {drafts.map((draft, index) => (
@@ -417,6 +680,69 @@ function ReelCompositorInner() {
                   fadeDurationFrames: knobs.overlayAnimDurationFrames ?? 20,
                   entry: "fade",
                 }}
+                chartStyleControls={
+                  index === 0 ? (
+                    <div className="space-y-3 border-t border-[color:var(--border-secondary)] pt-3">
+                      <p className="text-xs font-semibold uppercase tracking-wide text-[color:var(--muted-foreground)]">
+                        HUD chart style
+                      </p>
+                      <label className="block text-sm">
+                        <span className="mb-1 block text-[color:var(--muted-foreground)]">
+                          Glass tone
+                        </span>
+                        <ExportPanelSelect
+                          aria-label="Glass tone"
+                          value={knobs.chartGlassTone ?? "dark"}
+                          onSelect={(v) =>
+                            patchKnobs({ chartGlassTone: v as ChartGlassTone })
+                          }
+                          options={[
+                            { value: "dark", label: "Dark" },
+                            { value: "light", label: "Light" },
+                          ]}
+                        />
+                      </label>
+                      <SliderRow
+                        label={`Chart width · ${(knobs.chartWidth ?? DEFAULT_CHART_W).toFixed(2)}`}
+                        min={CHART_W_MIN}
+                        max={CHART_W_MAX}
+                        step={0.01}
+                        value={knobs.chartWidth ?? DEFAULT_CHART_W}
+                        onChange={(chartWidth) => patchKnobs({ chartWidth })}
+                      />
+                      <SliderRow
+                        label={`Chart height · ${(knobs.chartHeight ?? DEFAULT_CHART_H).toFixed(2)}`}
+                        min={CHART_H_MIN}
+                        max={CHART_H_MAX}
+                        step={0.01}
+                        value={knobs.chartHeight ?? DEFAULT_CHART_H}
+                        onChange={(chartHeight) => patchKnobs({ chartHeight })}
+                      />
+                      <SliderRow
+                        label={`Glass opacity · ${knobs.glassOpacity.toFixed(2)}`}
+                        min={0}
+                        max={0.55}
+                        step={0.01}
+                        value={knobs.glassOpacity}
+                        onChange={(glassOpacity) =>
+                          patchKnobs({ glassOpacity })
+                        }
+                      />
+                      <SliderRow
+                        label={`Glass blur · ${knobs.glassBlur}px`}
+                        min={0}
+                        max={40}
+                        step={1}
+                        value={knobs.glassBlur}
+                        onChange={(glassBlur) => patchKnobs({ glassBlur })}
+                      />
+                      <p className="text-xs text-[color:var(--muted-foreground)]">
+                        Size and glass apply to every HUD chart. Per-chart X/Y
+                        and fade stay on each chart above.
+                      </p>
+                    </div>
+                  ) : null
+                }
                 onChange={(patch) => updateDraft(index, patch)}
                 onPlateFile={(file) => onPlateFile(index, file)}
               />
@@ -440,183 +766,159 @@ function ReelCompositorInner() {
             ) : null}
 
             <fieldset className="rounded-xl border border-[color:var(--border-secondary)] p-4">
-              <legend className="px-1 text-sm font-medium">
-                UI device &amp; HUD chart
-              </legend>
-              <div className="mt-2 space-y-5">
-                <div className="space-y-3">
-                  <p className="text-xs font-semibold uppercase tracking-wide text-[color:var(--muted-foreground)]">
-                    UI device
-                  </p>
-                  <label className="flex items-center gap-2 text-sm">
-                    <input
-                      type="checkbox"
-                      checked={knobs.showUiDevice !== false}
-                      onChange={(e) =>
-                        patchKnobs({ showUiDevice: e.target.checked })
-                      }
-                    />
-                    Show UI device overlay
-                  </label>
-                  {knobs.showUiDevice !== false ? (
-                    <>
-                  <label className="block text-sm">
-                    <span className="text-[color:var(--muted-foreground)]">
-                      Upload UI recording
-                    </span>
-                    <input
-                      type="file"
-                      accept="video/mp4,video/webm,video/*"
-                      className="mt-1 block w-full text-sm"
-                      onChange={(e) => onUiFile(e.target.files?.[0] ?? null)}
-                    />
-                    {uiLabel ? (
-                      <span className="mt-1 block text-xs text-[color:var(--muted-foreground)]">
-                        Using {uiLabel} (preview blob)
-                      </span>
-                    ) : null}
-                  </label>
-                  <label className="block text-sm">
-                    <span className="text-[color:var(--muted-foreground)]">
-                      Or path / URL
-                    </span>
-                    <input
-                      className={field}
-                      value={uiSrc.startsWith("blob:") ? "" : uiSrc}
-                      onChange={(e) => {
-                        setUiSrc(e.target.value);
-                        setUiLabel(null);
-                        setInputProps(null);
-                      }}
-                      placeholder="/reels/ui.mp4"
-                    />
-                  </label>
-
-                  <label className="block text-sm">
-                    <span className="text-[color:var(--muted-foreground)]">
-                      Entry animation
-                    </span>
-                    <select
-                      className={field}
-                      value={knobs.entry}
-                      onChange={(e) =>
-                        patchKnobs({ entry: e.target.value as EntryPreset })
-                      }
-                    >
-                      {ENTRY_OPTIONS.map((o) => (
-                        <option key={o.value} value={o.value}>
-                          {o.label}
-                        </option>
-                      ))}
-                    </select>
-                  </label>
-
-                  <SliderRow
-                    label={`Park X (focal) · ${knobs.x.toFixed(2)}`}
-                    min={SAFE_X_MIN}
-                    max={SAFE_X_MAX}
-                    step={0.01}
-                    value={knobs.x}
-                    onChange={(x) => patchKnobs({ x })}
-                  />
-                  <SliderRow
-                    label={`Park Y · ${knobs.y.toFixed(2)}`}
-                    min={SAFE_Y_MIN}
-                    max={SAFE_Y_MAX}
-                    step={0.01}
-                    value={knobs.y}
-                    onChange={(y) => patchKnobs({ y })}
-                  />
-                  <SliderRow
-                    label={`Scale · ${knobs.scale.toFixed(2)}`}
-                    min={0.45}
-                    max={1.15}
-                    step={0.01}
-                    value={knobs.scale}
-                    onChange={(scale) => patchKnobs({ scale })}
-                  />
-                  <SliderRow
-                    label={`Start frame · ${knobs.uiStartFrame}`}
-                    min={0}
-                    max={300}
-                    step={1}
-                    value={knobs.uiStartFrame}
-                    onChange={(uiStartFrame) => patchKnobs({ uiStartFrame })}
-                  />
-                  <SliderRow
-                    label={`Anim duration · ${knobs.uiAnimDurationFrames}f`}
-                    min={8}
-                    max={90}
-                    step={1}
-                    value={knobs.uiAnimDurationFrames}
-                    onChange={(uiAnimDurationFrames) =>
-                      patchKnobs({ uiAnimDurationFrames })
+              <legend className="px-1 text-sm font-medium">UI device</legend>
+              <div className="mt-2 space-y-3">
+                <label className="flex items-center gap-2 text-sm">
+                  <input
+                    type="checkbox"
+                    checked={knobs.showUiDevice !== false}
+                    onChange={(e) =>
+                      patchKnobs({ showUiDevice: e.target.checked })
                     }
                   />
-                    </>
-                  ) : (
+                  Show UI device overlay
+                </label>
+                {knobs.showUiDevice !== false ? (
+                  <>
                     <p className="text-xs text-[color:var(--muted-foreground)]">
-                      UI device hidden — plate, pose overlays, and HUD charts still
-                      render.
+                      {uiSrc.trim()
+                        ? "Using custom device UI clip."
+                        : liveProps?.segments?.[0]?.plateUrl
+                          ? "Default: hydrated activity plate (no overlays)."
+                          : "Default: activity plate after hydrate (or upload a clip)."}
                     </p>
-                  )}
-                </div>
+                    <label className="block text-sm">
+                      <span className="text-[color:var(--muted-foreground)]">
+                        Upload custom UI recording
+                      </span>
+                      <input
+                        type="file"
+                        accept="video/mp4,video/webm,video/*"
+                        className="mt-1 block w-full text-sm"
+                        onChange={(e) => onUiFile(e.target.files?.[0] ?? null)}
+                      />
+                      {uiLabel ? (
+                        <span className="mt-1 block text-xs text-[color:var(--muted-foreground)]">
+                          Using {uiLabel} (preview blob)
+                        </span>
+                      ) : null}
+                    </label>
+                    <label className="block text-sm">
+                      <span className="text-[color:var(--muted-foreground)]">
+                        Or custom path / URL
+                      </span>
+                      <input
+                        className={field}
+                        value={uiSrc.startsWith("blob:") ? "" : uiSrc}
+                        onChange={(e) => {
+                          setUiSrc(e.target.value);
+                          setUiLabel(null);
+                          setInputProps(null);
+                        }}
+                        placeholder="Leave empty = activity plate"
+                      />
+                    </label>
+                    {uiSrc.trim() ? (
+                      <button
+                        type="button"
+                        className="text-xs underline text-[color:var(--muted-foreground)]"
+                        onClick={() => {
+                          setUiSrc("");
+                          setUiLabel(null);
+                        }}
+                      >
+                        Reset to activity plate
+                      </button>
+                    ) : null}
 
+                    <label className="block text-sm">
+                      <span className="mb-1 block text-[color:var(--muted-foreground)]">
+                        Device depth
+                      </span>
+                      <ExportPanelSelect
+                        aria-label="Device depth"
+                        value={overlayControls.uiDeviceDepth ?? "front"}
+                        onSelect={(v) =>
+                          patchOverlay({
+                            uiDeviceDepth: v as OverlayDepth,
+                          })
+                        }
+                        options={[
+                          { value: "behind", label: "Behind person" },
+                          { value: "front", label: "In front of person" },
+                        ]}
+                      />
+                    </label>
+
+                    <label className="block text-sm">
+                      <span className="mb-1 block text-[color:var(--muted-foreground)]">
+                        Entry animation
+                      </span>
+                      <ExportPanelSelect
+                        aria-label="Entry animation"
+                        value={knobs.entry}
+                        onSelect={(v) =>
+                          patchKnobs({ entry: v as EntryPreset })
+                        }
+                        options={ENTRY_OPTIONS}
+                      />
+                    </label>
+
+                    <SliderRow
+                      label={`Park X (focal) · ${knobs.x.toFixed(2)}`}
+                      min={SAFE_X_MIN}
+                      max={SAFE_X_MAX}
+                      step={0.01}
+                      value={knobs.x}
+                      onChange={(x) => patchKnobs({ x })}
+                    />
+                    <SliderRow
+                      label={`Park Y · ${knobs.y.toFixed(2)}`}
+                      min={SAFE_Y_MIN}
+                      max={SAFE_Y_MAX}
+                      step={0.01}
+                      value={knobs.y}
+                      onChange={(y) => patchKnobs({ y })}
+                    />
+                    <SliderRow
+                      label={`Scale · ${knobs.scale.toFixed(2)}`}
+                      min={0.45}
+                      max={1.15}
+                      step={0.01}
+                      value={knobs.scale}
+                      onChange={(scale) => patchKnobs({ scale })}
+                    />
+                    <SliderRow
+                      label={`Start frame · ${knobs.uiStartFrame}`}
+                      min={0}
+                      max={300}
+                      step={1}
+                      value={knobs.uiStartFrame}
+                      onChange={(uiStartFrame) => patchKnobs({ uiStartFrame })}
+                    />
+                    <SliderRow
+                      label={`Anim duration · ${knobs.uiAnimDurationFrames}f`}
+                      min={8}
+                      max={90}
+                      step={1}
+                      value={knobs.uiAnimDurationFrames}
+                      onChange={(uiAnimDurationFrames) =>
+                        patchKnobs({ uiAnimDurationFrames })
+                      }
+                    />
+                  </>
+                ) : (
+                  <p className="text-xs text-[color:var(--muted-foreground)]">
+                    UI device hidden — plate, pose overlays, and HUD charts still
+                    render.
+                  </p>
+                )}
                 <div className="space-y-3 border-t border-[color:var(--border-secondary)] pt-4">
                   <p className="text-xs font-semibold uppercase tracking-wide text-[color:var(--muted-foreground)]">
-                    HUD chart style
+                    Pose overlay fade
                   </p>
-                  <label className="block text-sm">
-                    <span className="text-[color:var(--muted-foreground)]">
-                      Glass tone
-                    </span>
-                    <select
-                      className={field}
-                      value={knobs.chartGlassTone ?? "dark"}
-                      onChange={(e) =>
-                        patchKnobs({
-                          chartGlassTone: e.target.value as ChartGlassTone,
-                        })
-                      }
-                    >
-                      <option value="dark">Dark</option>
-                      <option value="light">Light</option>
-                    </select>
-                  </label>
                   <SliderRow
-                    label={`Default chart width · ${(knobs.chartWidth ?? DEFAULT_CHART_W).toFixed(2)}`}
-                    min={CHART_W_MIN}
-                    max={CHART_W_MAX}
-                    step={0.01}
-                    value={knobs.chartWidth ?? DEFAULT_CHART_W}
-                    onChange={(chartWidth) => patchKnobs({ chartWidth })}
-                  />
-                  <SliderRow
-                    label={`Default chart height · ${(knobs.chartHeight ?? DEFAULT_CHART_H).toFixed(2)}`}
-                    min={CHART_H_MIN}
-                    max={CHART_H_MAX}
-                    step={0.01}
-                    value={knobs.chartHeight ?? DEFAULT_CHART_H}
-                    onChange={(chartHeight) => patchKnobs({ chartHeight })}
-                  />
-                  <SliderRow
-                    label={`Glass opacity · ${knobs.glassOpacity.toFixed(2)}`}
-                    min={0}
-                    max={0.55}
-                    step={0.01}
-                    value={knobs.glassOpacity}
-                    onChange={(glassOpacity) => patchKnobs({ glassOpacity })}
-                  />
-                  <SliderRow
-                    label={`Glass blur · ${knobs.glassBlur}px`}
-                    min={0}
-                    max={40}
-                    step={1}
-                    value={knobs.glassBlur}
-                    onChange={(glassBlur) => patchKnobs({ glassBlur })}
-                  />
-                  <SliderRow
-                    label={`Pose overlay fade-in · ${knobs.overlayStartFrame ?? 0}f`}
+                    label={`Fade-in · ${knobs.overlayStartFrame ?? 0}f`}
                     min={0}
                     max={120}
                     step={1}
@@ -626,7 +928,7 @@ function ReelCompositorInner() {
                     }
                   />
                   <SliderRow
-                    label={`Pose overlay fade duration · ${knobs.overlayAnimDurationFrames ?? 20}f`}
+                    label={`Fade duration · ${knobs.overlayAnimDurationFrames ?? 20}f`}
                     min={1}
                     max={90}
                     step={1}
@@ -636,10 +938,193 @@ function ReelCompositorInner() {
                     }
                   />
                   <p className="text-xs text-[color:var(--muted-foreground)]">
-                    Per-chart X/Y and fade live under each segment&apos;s HUD charts.
-                    Size/glass apply to all charts. Pose fade is skeleton/chips only.
+                    Skeleton / joint chips only — not HUD charts.
                   </p>
                 </div>
+              </div>
+            </fieldset>
+
+            <fieldset className="rounded-xl border border-[color:var(--border-secondary)] p-4">
+              <legend className="px-1 text-sm font-medium">
+                Person matte &amp; local overlays
+              </legend>
+              <div className="mt-2 space-y-4">
+                <div className="flex flex-wrap items-center gap-3">
+                  <button
+                    type="button"
+                    disabled={matteBusy || !drafts[0]?.activityId}
+                    onClick={() => void generateMatte()}
+                    className="rounded-lg border border-[color:var(--border-secondary)] px-3 py-1.5 text-sm disabled:opacity-50"
+                  >
+                    {matteBusy ? "Baking matte…" : "Generate matte"}
+                  </button>
+                  <label className="flex items-center gap-2 text-sm">
+                    <input
+                      type="checkbox"
+                      checked={matteEnabled}
+                      disabled={
+                        !(
+                          matteProgress &&
+                          (matteProgress.status === "done" ||
+                            matteProgress.done > 0)
+                        )
+                      }
+                      onChange={(e) => setMatteEnabled(e.target.checked)}
+                    />
+                    Use person matte (z-order stack)
+                  </label>
+                </div>
+                {matteProgress ? (
+                  <p className="text-xs text-[color:var(--muted-foreground)]">
+                    Bake {matteProgress.status}
+                    {matteProgress.total
+                      ? ` · ${matteProgress.done}/${matteProgress.total}`
+                      : ""}
+                    {matteProgress.fps
+                      ? ` @ ${matteProgress.fps.toFixed(1)}fps`
+                      : ""}
+                    {matteProgress.error ? ` — ${matteProgress.error}` : ""}
+                    {overlayControls.chartsDepth === "behind" ||
+                    overlayControls.uiDeviceDepth === "behind" ||
+                    overlayControls.layers.some(
+                      (l) => l.enabled && l.depth === "behind"
+                    )
+                      ? " · behind-person stack needs a ready bake"
+                      : ""}
+                  </p>
+                ) : (
+                  <p className="text-xs text-[color:var(--muted-foreground)]">
+                    Full-fps rembg bake (same as frost-lab). Required for HUD /
+                    FX behind the person — Generate matte first.
+                  </p>
+                )}
+
+                <label className="block text-sm">
+                  <span className="mb-1 block text-[color:var(--muted-foreground)]">
+                    Plate grade mode
+                  </span>
+                  <ExportPanelSelect
+                    aria-label="Plate grade mode"
+                    value={overlayControls.plateGradeMode ?? "static"}
+                    onSelect={(v) =>
+                      patchOverlay({ plateGradeMode: v as PlateGradeMode })
+                    }
+                    options={[
+                      { value: "static", label: "Static (sliders)" },
+                      {
+                        value: "timedRamp",
+                        label: "Timed ramp → 0.45 / 1.49",
+                      },
+                      {
+                        value: "rightElbow",
+                        label: "Right elbow (bent → dark)",
+                      },
+                    ]}
+                  />
+                </label>
+                {(overlayControls.plateGradeMode ?? "static") === "static" ? (
+                  <>
+                    <SliderRow
+                      label={`Plate brightness · ${overlayControls.plateBrightness.toFixed(2)}`}
+                      min={0.4}
+                      max={1.6}
+                      step={0.01}
+                      value={overlayControls.plateBrightness}
+                      onChange={(plateBrightness) =>
+                        patchOverlay({ plateBrightness })
+                      }
+                    />
+                    <SliderRow
+                      label={`Plate contrast · ${overlayControls.plateContrast.toFixed(2)}`}
+                      min={0.5}
+                      max={1.8}
+                      step={0.01}
+                      value={overlayControls.plateContrast}
+                      onChange={(plateContrast) =>
+                        patchOverlay({ plateContrast })
+                      }
+                    />
+                  </>
+                ) : (
+                  <p className="text-xs text-[color:var(--muted-foreground)]">
+                    Animated grade overrides the static brightness/contrast
+                    sliders (brightness 1→0.45, contrast 1→1.49).
+                  </p>
+                )}
+
+                <label className="block text-sm">
+                  <span className="mb-1 block text-[color:var(--muted-foreground)]">
+                    HUD charts depth
+                  </span>
+                  <ExportPanelSelect
+                    aria-label="HUD charts depth"
+                    value={overlayControls.chartsDepth}
+                    onSelect={(v) =>
+                      patchOverlay({ chartsDepth: v as OverlayDepth })
+                    }
+                    options={[
+                      { value: "behind", label: "Behind person" },
+                      { value: "front", label: "In front of person" },
+                    ]}
+                  />
+                </label>
+
+                <div className="space-y-3">
+                  {overlayControls.layers.map((layer) => (
+                    <div
+                      key={layer.id}
+                      className="rounded-lg border border-[color:var(--border-secondary)] p-3 space-y-2"
+                    >
+                      <label className="flex items-center gap-2 text-sm font-medium">
+                        <input
+                          type="checkbox"
+                          checked={layer.enabled}
+                          onChange={(e) =>
+                            patchOverlayLayer(layer.id, {
+                              enabled: e.target.checked,
+                            })
+                          }
+                        />
+                        {OVERLAY_LAYER_LABELS[layer.id]}
+                      </label>
+                      <label className="block text-sm">
+                        <span className="mb-1 block text-[color:var(--muted-foreground)]">
+                          Depth
+                        </span>
+                        <ExportPanelSelect
+                          aria-label={`${OVERLAY_LAYER_LABELS[layer.id]} depth`}
+                          value={layer.depth}
+                          onSelect={(v) =>
+                            patchOverlayLayer(layer.id, {
+                              depth: v as OverlayDepth,
+                            })
+                          }
+                          options={[
+                            { value: "behind", label: "Behind person" },
+                            { value: "front", label: "In front of person" },
+                          ]}
+                        />
+                      </label>
+                      {layer.id === "joint-angle-trace" ? (
+                        <JointAngleTraceControls
+                          layer={layer}
+                          onTraceMode={(traceMode) =>
+                            patchOverlayLayer(layer.id, { traceMode })
+                          }
+                          onVertical={(verticalOffset) =>
+                            patchOverlayLayer(layer.id, { verticalOffset })
+                          }
+                          onConfig={patchTraceConfig}
+                        />
+                      ) : null}
+                    </div>
+                  ))}
+                </div>
+                <p className="text-xs text-[color:var(--muted-foreground)]">
+                  Local overrides only — does not write activity visualConfig.
+                  Joint-angle-trace can be enabled here even if off in the
+                  activity.
+                </p>
               </div>
             </fieldset>
 
@@ -662,6 +1147,32 @@ function ReelCompositorInner() {
                   ? `Exporting… ${exportProgress}%`
                   : "Export MP4"}
               </button>
+              <button
+                type="button"
+                disabled={!liveProps || exportingPng}
+                onClick={() => void exportPngCover()}
+                className="rounded-lg border border-[color:var(--border-secondary)] px-4 py-2 text-sm disabled:opacity-50"
+              >
+                {exportingPng ? "Rendering PNG…" : "Download PNG"}
+              </button>
+            </div>
+            <div className="flex flex-wrap gap-4 text-sm">
+              <label className="flex items-center gap-2">
+                <input
+                  type="checkbox"
+                  checked={pngFinishedTrace}
+                  onChange={(e) => setPngFinishedTrace(e.target.checked)}
+                />
+                PNG: finished joint-angle-trace
+              </label>
+              <label className="flex items-center gap-2">
+                <input
+                  type="checkbox"
+                  checked={pngFinishedCharts}
+                  onChange={(e) => setPngFinishedCharts(e.target.checked)}
+                />
+                PNG: finished HUD charts
+              </label>
             </div>
 
             {feedError ? <p className="text-sm text-red-500">{feedError}</p> : null}
@@ -689,6 +1200,7 @@ function ReelCompositorInner() {
             >
               {liveProps ? (
                 <Player
+                  ref={playerRef}
                   component={ProductInUse}
                   inputProps={liveProps}
                   durationInFrames={durationInFrames}
@@ -698,6 +1210,7 @@ function ReelCompositorInner() {
                   style={{ width: "100%", height: "100%" }}
                   controls
                   loop
+                  acknowledgeRemotionLicense
                 />
               ) : (
                 <div className="flex h-full items-center justify-center p-6 text-center text-sm text-white/50">
@@ -711,7 +1224,228 @@ function ReelCompositorInner() {
           </div>
         </div>
       </div>
+
+      {fullResCapture && liveProps ? (
+        <div
+          aria-hidden
+          style={{
+            position: "fixed",
+            left: -14000,
+            top: 0,
+            width: COMP_WIDTH,
+            height: COMP_HEIGHT,
+            overflow: "hidden",
+            pointerEvents: "none",
+            opacity: 1,
+            zIndex: -1,
+          }}
+        >
+          <Player
+            ref={fullResPlayerRef}
+            component={ProductInUse}
+            inputProps={liveProps}
+            durationInFrames={durationInFrames}
+            compositionWidth={COMP_WIDTH}
+            compositionHeight={COMP_HEIGHT}
+            fps={liveProps.fps || 30}
+            style={{ width: COMP_WIDTH, height: COMP_HEIGHT }}
+            controls={false}
+            initiallyShowControls={false}
+            acknowledgeRemotionLicense
+          />
+        </div>
+      ) : null}
     </main>
+  );
+}
+
+const TRACE_JOINT_OPTIONS = [
+  { value: "left_knee", label: "Left knee" },
+  { value: "right_knee", label: "Right knee" },
+  { value: "left_hip", label: "Left hip" },
+  { value: "right_hip", label: "Right hip" },
+  { value: "left_elbow", label: "Left elbow" },
+  { value: "right_elbow", label: "Right elbow" },
+  { value: "left_shoulder", label: "Left shoulder" },
+  { value: "right_shoulder", label: "Right shoulder" },
+];
+
+function JointAngleTraceControls({
+  layer,
+  onTraceMode,
+  onVertical,
+  onConfig,
+}: {
+  layer: OverlayLayerDraft;
+  onTraceMode: (m: TraceMode) => void;
+  onVertical: (n: number) => void;
+  onConfig: (patch: Record<string, unknown>) => void;
+}) {
+  const cfg = layer.config;
+  const jointA = String(cfg.jointAngleChartJointA ?? "left_knee");
+  const jointB = String(cfg.jointAngleChartJointB ?? "right_knee");
+  const colorA = String(cfg.jointAngleChartColorA ?? "#5CE1FF");
+  const colorB = String(cfg.jointAngleChartColorB ?? "#FFB020");
+  const secondSeries = cfg.jointAngleChartSecondSeries !== false;
+  const styleA = (cfg.jointAngleChartLineStyleA as string) || "solid";
+  const styleB = (cfg.jointAngleChartLineStyleB as string) || "solid";
+  const thickness =
+    typeof cfg.jointAngleChartLineThickness === "number"
+      ? cfg.jointAngleChartLineThickness
+      : 3;
+  const traceHeight =
+    typeof cfg.jointAngleChartHeight === "number"
+      ? cfg.jointAngleChartHeight
+      : 0.25;
+  const vertical =
+    typeof layer.verticalOffset === "number" ? layer.verticalOffset : 0.5;
+
+  return (
+    <div className="space-y-2">
+      <label className="block text-sm">
+        <span className="mb-1 block text-[color:var(--muted-foreground)]">
+          Trace mode
+        </span>
+        <ExportPanelSelect
+          aria-label="Trace mode"
+          value={layer.traceMode ?? "realtime"}
+          onSelect={(v) => onTraceMode(v as TraceMode)}
+          options={[
+            { value: "realtime", label: "Realtime (playhead)" },
+            { value: "finished", label: "Finished (full series)" },
+          ]}
+        />
+      </label>
+      <label className="flex items-center gap-2 text-sm">
+        <input
+          type="checkbox"
+          checked={secondSeries}
+          onChange={(e) =>
+            onConfig({ jointAngleChartSecondSeries: e.target.checked })
+          }
+        />
+        Second joint series
+      </label>
+      <div className="grid gap-2 sm:grid-cols-2">
+        <label className="block text-sm">
+          <span className="mb-1 block text-[color:var(--muted-foreground)]">
+            Series 1 joint
+          </span>
+          <ExportPanelSelect
+            aria-label="Series 1 joint"
+            value={jointA}
+            onSelect={(v) => onConfig({ jointAngleChartJointA: v })}
+            options={TRACE_JOINT_OPTIONS}
+          />
+        </label>
+        <label className="block text-sm">
+          <span className="mb-1 block text-[color:var(--muted-foreground)]">
+            Series 1 style
+          </span>
+          <ExportPanelSelect
+            aria-label="Series 1 style"
+            value={styleA}
+            onSelect={(v) => onConfig({ jointAngleChartLineStyleA: v })}
+            options={[
+              { value: "solid", label: "Solid" },
+              { value: "dashed", label: "Dashed" },
+            ]}
+          />
+        </label>
+      </div>
+      <label className="flex items-center gap-2 text-sm">
+        <span className="text-[color:var(--muted-foreground)]">Color 1</span>
+        <input
+          type="color"
+          value={colorA}
+          onChange={(e) => onConfig({ jointAngleChartColorA: e.target.value })}
+          className="h-8 w-10 cursor-pointer rounded border border-[color:var(--border-secondary)] bg-transparent"
+        />
+        <input
+          type="text"
+          value={colorA}
+          onChange={(e) => onConfig({ jointAngleChartColorA: e.target.value })}
+          className="min-w-0 flex-1 rounded-lg border border-[color:var(--border-secondary)] bg-[color:var(--card-bg)] px-2 py-1.5 font-mono text-xs"
+        />
+      </label>
+      {secondSeries ? (
+        <>
+          <div className="grid gap-2 sm:grid-cols-2">
+            <label className="block text-sm">
+              <span className="mb-1 block text-[color:var(--muted-foreground)]">
+                Series 2 joint
+              </span>
+              <ExportPanelSelect
+                aria-label="Series 2 joint"
+                value={jointB}
+                onSelect={(v) => onConfig({ jointAngleChartJointB: v })}
+                options={TRACE_JOINT_OPTIONS}
+              />
+            </label>
+            <label className="block text-sm">
+              <span className="mb-1 block text-[color:var(--muted-foreground)]">
+                Series 2 style
+              </span>
+              <ExportPanelSelect
+                aria-label="Series 2 style"
+                value={styleB}
+                onSelect={(v) => onConfig({ jointAngleChartLineStyleB: v })}
+                options={[
+                  { value: "solid", label: "Solid" },
+                  { value: "dashed", label: "Dashed" },
+                ]}
+              />
+            </label>
+          </div>
+          <label className="flex items-center gap-2 text-sm">
+            <span className="text-[color:var(--muted-foreground)]">Color 2</span>
+            <input
+              type="color"
+              value={colorB}
+              onChange={(e) =>
+                onConfig({ jointAngleChartColorB: e.target.value })
+              }
+              className="h-8 w-10 cursor-pointer rounded border border-[color:var(--border-secondary)] bg-transparent"
+            />
+            <input
+              type="text"
+              value={colorB}
+              onChange={(e) =>
+                onConfig({ jointAngleChartColorB: e.target.value })
+              }
+              className="min-w-0 flex-1 rounded-lg border border-[color:var(--border-secondary)] bg-[color:var(--card-bg)] px-2 py-1.5 font-mono text-xs"
+            />
+          </label>
+        </>
+      ) : null}
+      <SliderRow
+        label={`Line thickness · ${thickness}`}
+        min={1}
+        max={8}
+        step={0.5}
+        value={thickness}
+        onChange={(n) => onConfig({ jointAngleChartLineThickness: n })}
+      />
+      <SliderRow
+        label={`Trace height · ${Math.round(traceHeight * 100)}%`}
+        min={0.08}
+        max={0.5}
+        step={0.01}
+        value={traceHeight}
+        onChange={(n) => onConfig({ jointAngleChartHeight: n })}
+      />
+      <SliderRow
+        label={`Trace vertical · ${vertical.toFixed(2)}`}
+        min={0}
+        max={1}
+        step={0.01}
+        value={vertical}
+        onChange={(n) => {
+          onVertical(n);
+          onConfig({ jointAngleChartVerticalOffset: n });
+        }}
+      />
+    </div>
   );
 }
 
@@ -753,6 +1487,7 @@ function SegmentEditor({
   feedLoading,
   fieldClass,
   chartDefaults,
+  chartStyleControls,
   onChange,
   onPlateFile,
 }: {
@@ -769,6 +1504,8 @@ function SegmentEditor({
     fadeDurationFrames: number;
     entry: EntryPreset;
   };
+  /** Shared glass/size knobs — usually only on segment 0. */
+  chartStyleControls?: ReactNode;
   onChange: (patch: Partial<SegmentDraft>) => void;
   onPlateFile: (file: File | null) => void;
 }) {
@@ -805,27 +1542,36 @@ function SegmentEditor({
 
         {draft.source === "activity" || draft.source === "media" ? (
           <label className="block text-sm">
-            <span className="text-[color:var(--muted-foreground)]">
+            <span className="mb-1 block text-[color:var(--muted-foreground)]">
               {draft.source === "media"
                 ? "Link analysis (optional activity)"
                 : "Activity"}
             </span>
-            <select
-              className={fieldClass}
+            <ExportPanelSelect
+              aria-label="Activity"
               value={draft.activityId}
               disabled={feedLoading}
-              onChange={(e) => onChange({ activityId: e.target.value })}
-            >
-              <option value="">
-                {feedLoading ? "Loading…" : "Select activity…"}
-              </option>
-              {activities.map((a) => (
-                <option key={a.id} value={a.id}>
-                  {a.title}
-                  {a.subtitle ? ` — ${a.subtitle}` : ""}
-                </option>
-              ))}
-            </select>
+              searchable
+              searchPlaceholder="Search activities…"
+              placeholder={feedLoading ? "Loading…" : "Select activity…"}
+              onSelect={(v) => onChange({ activityId: v })}
+              options={[
+                {
+                  value: "",
+                  label:
+                    draft.source === "media"
+                      ? "None (media only)"
+                      : "Select activity…",
+                },
+                ...activities.map((a) => ({
+                  value: a.id,
+                  label: a.subtitle
+                    ? `${a.title} — ${a.subtitle}`
+                    : a.title,
+                })),
+              ]}
+              contentClassName="max-h-72"
+            />
           </label>
         ) : null}
 
@@ -874,27 +1620,23 @@ function SegmentEditor({
             const fadeDur =
               c.fadeDurationFrames ?? chartDefaults.fadeDurationFrames;
             const entry = c.entry ?? chartDefaults.entry;
+            const lineColor = c.lineColor?.trim() || DEFAULT_CHART_LINE_COLOR_DARK;
             return (
               <div
                 key={`${c.joint}-${ci}`}
                 className="space-y-2 rounded-lg border border-[color:var(--border-secondary)] p-3"
               >
                 <div className="flex items-center gap-2">
-                  <select
-                    className={fieldClass}
-                    value={c.joint}
-                    onChange={(e) =>
-                      patchChart(ci, {
-                        joint: e.target.value as AngleJointKey,
-                      })
-                    }
-                  >
-                    {JOINT_OPTIONS.map((j) => (
-                      <option key={j.value} value={j.value}>
-                        {j.label}
-                      </option>
-                    ))}
-                  </select>
+                  <div className="min-w-0 flex-1">
+                    <ExportPanelSelect
+                      aria-label={`Chart ${ci + 1} joint`}
+                      value={c.joint}
+                      onSelect={(v) =>
+                        patchChart(ci, { joint: v as AngleJointKey })
+                      }
+                      options={JOINT_OPTIONS}
+                    />
+                  </div>
                   <button
                     type="button"
                     className="shrink-0 text-xs underline text-[color:var(--muted-foreground)]"
@@ -907,25 +1649,44 @@ function SegmentEditor({
                     Remove
                   </button>
                 </div>
-                <label className="block text-sm">
+                <label className="flex items-center gap-2 text-sm">
                   <span className="text-[color:var(--muted-foreground)]">
+                    Line color
+                  </span>
+                  <input
+                    type="color"
+                    aria-label={`Chart ${ci + 1} line color`}
+                    value={
+                      /^#[0-9a-fA-F]{6}$/.test(lineColor)
+                        ? lineColor
+                        : DEFAULT_CHART_LINE_COLOR_DARK
+                    }
+                    onChange={(e) =>
+                      patchChart(ci, { lineColor: e.target.value })
+                    }
+                    className="h-8 w-10 cursor-pointer rounded border border-[color:var(--border-secondary)] bg-transparent"
+                  />
+                  <input
+                    type="text"
+                    value={lineColor}
+                    onChange={(e) =>
+                      patchChart(ci, { lineColor: e.target.value })
+                    }
+                    className="min-w-0 flex-1 rounded-lg border border-[color:var(--border-secondary)] bg-[color:var(--card-bg)] px-2 py-1.5 font-mono text-xs"
+                  />
+                </label>
+                <label className="block text-sm">
+                  <span className="mb-1 block text-[color:var(--muted-foreground)]">
                     Entry direction
                   </span>
-                  <select
-                    className={fieldClass}
+                  <ExportPanelSelect
+                    aria-label={`Chart ${ci + 1} entry`}
                     value={entry}
-                    onChange={(e) =>
-                      patchChart(ci, {
-                        entry: e.target.value as EntryPreset,
-                      })
+                    onSelect={(v) =>
+                      patchChart(ci, { entry: v as EntryPreset })
                     }
-                  >
-                    {ENTRY_OPTIONS.map((o) => (
-                      <option key={o.value} value={o.value}>
-                        {o.label}
-                      </option>
-                    ))}
-                  </select>
+                    options={ENTRY_OPTIONS}
+                  />
                 </label>
                 <SliderRow
                   label={`X · ${x.toFixed(2)}`}
@@ -997,10 +1758,13 @@ function SegmentEditor({
               Add chart
             </button>
           ) : null}
-          <span className="block text-xs text-[color:var(--muted-foreground)]">
-            Each chart has its own X/Y, entry direction, and segment-local fade.
-            Shared size/glass are under HUD chart style.
-          </span>
+          {chartStyleControls}
+          {!chartStyleControls ? (
+            <span className="block text-xs text-[color:var(--muted-foreground)]">
+              Each chart has its own X/Y, entry direction, and segment-local
+              fade. Shared size/glass are under segment 1 HUD chart style.
+            </span>
+          ) : null}
         </div>
 
         <label className="flex items-center gap-2 text-sm">

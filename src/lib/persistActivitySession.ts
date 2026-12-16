@@ -128,7 +128,11 @@ async function attachPosesAndMaybeVideo(
 ): Promise<{ warnings: string[]; videoUploadFailed: boolean }> {
   const { userId, sessionId, meta, hasProAccess } = opts;
   const warnings: string[] = [];
+  const report = meta.onPersistProgress;
 
+  if (meta.poses?.length) {
+    report?.("poses");
+  }
   const posesWarn = await attachPoses(supabase, { userId, sessionId, meta });
   if (posesWarn) warnings.push(posesWarn);
 
@@ -138,6 +142,7 @@ async function attachPosesAndMaybeVideo(
     return { warnings, videoUploadFailed: false };
   }
 
+  report?.("video");
   const videoWarn = await attachVideo(supabase, { userId, sessionId, meta });
   if (videoWarn) {
     warnings.push(videoWarn);
@@ -156,6 +161,7 @@ export async function persistMiniAppActivitySession(
   }
 ): Promise<PersistActivityResult> {
   const { userId, score, meta, hasProAccess } = opts;
+  meta?.onPersistProgress?.("analysis");
   const { data: activity, error } = await createActivitySession(supabase, {
     userId,
     kind: activityKindForMiniApp(),
@@ -211,6 +217,7 @@ export async function persistOpenMoveStudioActivitySession(
   const { userId, meta, hasProAccess } = opts;
   const label = meta.sessionLabel?.trim() || "Motion Studio session";
   const title = meta.sessionTitle?.trim() || defaultOpenMoveSessionTitle();
+  meta.onPersistProgress?.("analysis");
   const { data: activity, error } = await createActivitySession(supabase, {
     userId,
     kind: "studio",
@@ -253,9 +260,13 @@ export async function retryActivitySessionVideo(
   opts: {
     userId: string;
     sessionId: string;
-    meta: Pick<ActivityPersistAnalysisMeta, "videoBlob" | "videoUrl" | "videoFileName">;
+    meta: Pick<
+      ActivityPersistAnalysisMeta,
+      "videoBlob" | "videoUrl" | "videoFileName" | "onPersistProgress"
+    >;
   }
 ): Promise<{ error: string | null }> {
+  opts.meta.onPersistProgress?.("video");
   const videoWarn = await attachVideo(supabase, {
     userId: opts.userId,
     sessionId: opts.sessionId,

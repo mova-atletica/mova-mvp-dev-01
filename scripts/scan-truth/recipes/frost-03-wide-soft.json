@@ -1,0 +1,41 @@
+{
+  "version": 1,
+  "name": "frost-03-wide-soft",
+  "pack": "~/Downloads/mova-scan-truth",
+  "defaults": {
+    "surface": { "blur": 42, "grain": 10, "desat": 0.85, "mono": true },
+    "peek": {
+      "xFrac": 0.35,
+      "yFrac": 0.12,
+      "wFrac": 0.42,
+      "hFrac": 0.5,
+      "source": "clean",
+      "blur": 2.5,
+      "grain": 8,
+      "grade": "cool",
+      "gradeStrength": 0.25
+    },
+    "behind": { "source": "ghost" },
+    "ghost": {
+      "lags": [-12, -6, 0],
+      "spreadPx": 18,
+      "tintStrength": 0.55,
+      "streak": true
+    },
+    "chrome": {
+      "border": 2,
+      "reticle": false,
+      "texts": [
+        { "text": "focus", "xFrac": 0.04, "yFrac": 0.08 },
+        { "text": "mova", "xFrac": 0.04, "yFrac": 0.88 }
+      ]
+    },
+    "invertFrame": false,
+    "hold_s": 0.45
+  },
+  "sequence": [
+    { "angle": "side", "hub": 90 },
+    { "angle": "front", "hub": 80 },
+    { "angle": "front", "hub": 140 }
+  ]
+}

@@ -1,6 +1,6 @@
 "use client";
 
-import { useState, type CSSProperties } from "react";
+import { useEffect, useMemo, useRef, useState, type CSSProperties } from "react";
 import * as Popover from "@radix-ui/react-popover";
 import { ChevronDown } from "lucide-react";
 import {
@@ -24,6 +24,12 @@ interface ExportPanelSelectProps {
   /** When true, popover behaves as a modal layer (needed inside Dialogs). */
   modal?: boolean;
   "aria-label"?: string;
+  /** Show a filter field at the top of the menu (long lists / activity pickers). */
+  searchable?: boolean;
+  searchPlaceholder?: string;
+  /** Label when value is empty / not in options. */
+  placeholder?: string;
+  disabled?: boolean;
 }
 
 export default function ExportPanelSelect({
@@ -36,19 +42,53 @@ export default function ExportPanelSelect({
   portalContainer,
   modal = false,
   "aria-label": ariaLabel,
+  searchable = false,
+  searchPlaceholder = "Search…",
+  placeholder = "Select…",
+  disabled = false,
 }: ExportPanelSelectProps) {
   const [open, setOpen] = useState(false);
-  const selected = options.find((o) => o.value === value) ?? options[0];
+  const [query, setQuery] = useState("");
+  const searchRef = useRef<HTMLInputElement>(null);
+  const selected = options.find((o) => o.value === value);
+  const triggerLabel = selected?.label ?? (value ? value : placeholder);
+
+  const filtered = useMemo(() => {
+    if (!searchable) return options;
+    const q = query.trim().toLowerCase();
+    if (!q) return options;
+    return options.filter((o) => o.label.toLowerCase().includes(q));
+  }, [options, query, searchable]);
+
+  useEffect(() => {
+    if (!open) {
+      setQuery("");
+      return;
+    }
+    if (!searchable) return;
+    const t = window.setTimeout(() => searchRef.current?.focus(), 0);
+    return () => window.clearTimeout(t);
+  }, [open, searchable]);
 
   return (
-    <Popover.Root modal={modal} open={open} onOpenChange={setOpen}>
+    <Popover.Root
+      modal={modal}
+      open={open}
+      onOpenChange={(next) => {
+        if (disabled) return;
+        setOpen(next);
+      }}
+    >
       <Popover.Trigger asChild>
         <button
           type="button"
           aria-label={ariaLabel}
-          className={`${exportPanelSelectTriggerClass} ${triggerClassName}`.trim()}
+          disabled={disabled}
+          className={`${exportPanelSelectTriggerClass} ${triggerClassName} ${
+            disabled ? "opacity-50 cursor-not-allowed" : ""
+          }`.trim()}
         >
-          <span className="truncate">{selected?.label ?? value}</span>
+          <span className="truncate">{triggerLabel}</span>
           <ChevronDown
             className={`h-3.5 w-3.5 shrink-0 text-[color:var(--muted)] transition-transform duration-200 ${open ? "rotate-180" : ""}`}
             aria-hidden
@@ -63,25 +103,54 @@ export default function ExportPanelSelect({
           collisionPadding={12}
           style={contentStyle}
           className={`${exportPanelPopoverContentClass} ${contentClassName}`.trim()}
+          onOpenAutoFocus={(e) => {
+            if (searchable) e.preventDefault();
+          }}
         >
           <MovaPopoverMotionInner scrollable>
-            {options.map((opt, index) => (
-              <div
-                key={opt.value}
-                role="menuitem"
-                className={`${exportPanelDropdownMenuItemClass} ${index === options.length - 1 ? "border-b-0" : ""} ${
-                  value === opt.value
-                    ? "bg-[color:color-mix(in_srgb,var(--foreground)_12%,transparent)]"
-                    : ""
-                }`}
-                onClick={() => {
-                  onSelect(opt.value);
-                  setOpen(false);
-                }}
-              >
-                {opt.label}
+            {searchable ? (
+              <div className="sticky top-0 z-10 border-b border-border-theme bg-[var(--card-bg)] p-1.5">
+                <input
+                  ref={searchRef}
+                  type="search"
+                  value={query}
+                  onChange={(e) => setQuery(e.target.value)}
+                  placeholder={searchPlaceholder}
+                  aria-label={searchPlaceholder}
+                  className="w-full rounded-md border border-border-theme bg-[color:color-mix(in_srgb,var(--foreground)_5%,transparent)] px-2 py-1.5 text-[11px] text-[color:var(--foreground)] outline-none placeholder:text-[color:var(--muted-foreground)] focus:border-[color:var(--foreground)]"
+                  onKeyDown={(e) => {
+                    if (e.key === "Enter" && filtered[0]) {
+                      e.preventDefault();
+                      onSelect(filtered[0].value);
+                      setOpen(false);
+                    }
+                  }}
+                />
               </div>
-            ))}
+            ) : null}
+            {filtered.length === 0 ? (
+              <div className="px-2 py-2 text-[11px] text-[color:var(--muted-foreground)]">
+                No matches
+              </div>
+            ) : (
+              filtered.map((opt, index) => (
+                <div
+                  key={opt.value}
+                  role="menuitem"
+                  className={`${exportPanelDropdownMenuItemClass} ${index === filtered.length - 1 ? "border-b-0" : ""} ${
+                    value === opt.value
+                      ? "bg-[color:color-mix(in_srgb,var(--foreground)_12%,transparent)]"
+                      : ""
+                  }`}
+                  onClick={() => {
+                    onSelect(opt.value);
+                    setOpen(false);
+                  }}
+                >
+                  {opt.label}
+                </div>
+              ))
+            )}
           </MovaPopoverMotionInner>
         </Popover.Content>
       </Popover.Portal>
