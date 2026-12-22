@@ -162,6 +162,23 @@ export const RemotionRoot: React.FC = () => {
           };
         }}
       />
+      {/* 16:9 variant for landscape plates (archive thumbnails). */}
+      <Composition
+        id="ProductInUseLandscape"
+        component={ProductInUse}
+        durationInFrames={durationFromProps(reel01)}
+        fps={reel01.fps || DEFAULT_FPS}
+        width={COMP_HEIGHT}
+        height={COMP_WIDTH}
+        defaultProps={reel01}
+        calculateMetadata={async ({ props }) => {
+          const p = props as ProductInUseProps;
+          return {
+            durationInFrames: durationFromProps(p),
+            fps: p.fps || DEFAULT_FPS,
+          };
+        }}
+      />
       <Composition
         id="ProductInUse-reel-02"
         component={ProductInUse}

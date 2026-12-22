@@ -206,7 +206,9 @@ function SegmentLayer({
     staticContrast: overlayControls?.plateContrast ?? 1,
     rightElbowAngles: segment.angles?.rightElbowAngles,
   });
-  const plateFilter = plateFilterCss(grade.brightness, grade.contrast);
+  const plateFilter =
+    overlayControls?.plateFilter ??
+    plateFilterCss(grade.brightness, grade.contrast);
 
   const refreshChartGlass = useCallback(() => {
     const plate = plateCanvasRef.current;
@@ -306,12 +308,15 @@ function SegmentLayer({
             durationInFrames={segment.durationInFrames}
             x={layout.x}
             y={layout.y}
-            width={glass.chartWidth}
-            height={glass.chartHeight}
+            width={chart.width ?? glass.chartWidth}
+            height={chart.height ?? glass.chartHeight}
             glassOpacity={glass.glassOpacity}
             glassBlur={glass.glassBlur}
             chartGlassTone={glass.chartGlassTone}
             lineColor={chart.lineColor}
+            label={chart.label}
+            showValue={chart.showValue}
+            mono={chart.mono}
             glassSourceRef={chartGlassSourceRef}
             paintRegisterRef={chartPaintRegisterRef}
           />
@@ -393,6 +398,7 @@ function SegmentLayer({
           plateCanvasRef={plateCanvasRef}
           plateRevision={plateRevision}
           paintApiRef={personApiRef}
+          filter={overlayControls?.bodyFilter}
         />
       ) : null}
       {hasPoses ? (

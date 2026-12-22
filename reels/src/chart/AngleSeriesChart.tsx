@@ -46,6 +46,12 @@ type Props = {
   glassSourceRef?: React.MutableRefObject<CanvasImageSource | null>;
   /** Parent registers paint callbacks so multi-chart glass stays in sync. */
   paintRegisterRef?: React.MutableRefObject<Set<() => void>>;
+  /** Card title override. */
+  label?: string;
+  /** Show live degree readout (default true). */
+  showValue?: boolean;
+  /** Monospace label. */
+  mono?: boolean;
 };
 
 /**
@@ -67,6 +73,9 @@ export const AngleSeriesChart: React.FC<Props> = ({
   lineColor,
   glassSourceRef,
   paintRegisterRef,
+  label: labelOverride,
+  showValue = true,
+  mono = false,
 }) => {
   const canvasRef = useRef<HTMLCanvasElement>(null);
   const { width: compW, height: compH } = useVideoConfig();
@@ -199,7 +208,8 @@ export const AngleSeriesChart: React.FC<Props> = ({
     };
   }, [paintChart, paintRegisterRef]);
 
-  const label = JOINT_LABELS[joint] ?? joint.replace("Angles", "");
+  const label =
+    labelOverride ?? JOINT_LABELS[joint] ?? joint.replace("Angles", "");
   const latest = series[Math.min(reveal - 1, series.length - 1)];
   const latestLabel =
     latest != null && Number.isFinite(latest) ? `${Math.round(latest)}°` : "—";
@@ -229,7 +239,9 @@ export const AngleSeriesChart: React.FC<Props> = ({
           display: "flex",
           flexDirection: "column",
           gap: 8,
-          fontFamily: "system-ui, -apple-system, sans-serif",
+          fontFamily: mono
+            ? "'Roboto Mono', ui-monospace, 'SF Mono', Menlo, monospace"
+            : "system-ui, -apple-system, sans-serif",
           color: textColor,
           overflow: "hidden",
         }}
@@ -246,9 +258,11 @@ export const AngleSeriesChart: React.FC<Props> = ({
           }}
         >
           <span>{label}</span>
-          <span style={{ fontVariantNumeric: "tabular-nums", opacity: 0.9 }}>
-            {latestLabel}
-          </span>
+          {showValue ? (
+            <span style={{ fontVariantNumeric: "tabular-nums", opacity: 0.9 }}>
+              {latestLabel}
+            </span>
+          ) : null}
         </div>
       </div>
     </AbsoluteFill>

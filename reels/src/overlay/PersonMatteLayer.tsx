@@ -26,6 +26,8 @@ type Props = {
   plateRevision: number;
   paintApiRef?: React.MutableRefObject<{ paint: () => boolean } | null>;
   onPainted?: () => void;
+  /** CSS filter applied to the cutout only (body grade). */
+  filter?: string;
 };
 
 function coverDraw(
@@ -87,6 +89,7 @@ export const PersonMatteLayer: React.FC<Props> = ({
   plateRevision,
   paintApiRef,
   onPainted,
+  filter,
 }) => {
   const canvasRef = useRef<HTMLCanvasElement>(null);
   const { width, height, fps } = useVideoConfig();
@@ -233,6 +236,7 @@ export const PersonMatteLayer: React.FC<Props> = ({
     maskOrigin: "border-box",
     WebkitMaskClip: "border-box",
     maskClip: "border-box",
+    ...(filter ? { filter } : {}),
   } as React.CSSProperties;
 
   return (

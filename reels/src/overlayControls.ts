@@ -40,6 +40,8 @@ export type ReelOverlayControls = {
   /** CSS-ish plate grade (1 = unchanged); used when plateGradeMode is static */
   plateBrightness: number;
   plateContrast: number;
+  plateFilter?: string;
+  bodyFilter?: string;
   /** Override static sliders with animated / angle-driven grade */
   plateGradeMode: PlateGradeMode;
   matte: MatteBind | null;

@@ -31,6 +31,16 @@ export type JointAngleChart = {
   fadeDurationFrames?: number;
   /** Slide/fade entry direction (same presets as UI device). */
   entry?: EntryPreset;
+  /** Card title override (default: short joint label). */
+  label?: string;
+  /** Show the live degree readout next to the label (default true). */
+  showValue?: boolean;
+  /** Monospace label (Mova thumbnail HUD style). */
+  mono?: boolean;
+  /** Card width override (normalized); falls back to recipe chartWidth. */
+  width?: number;
+  /** Card height override (normalized); falls back to recipe chartHeight. */
+  height?: number;
 };
 
 /** Default HUD line when chart.lineColor is unset. */
@@ -169,6 +179,10 @@ export type ProductOverlayControls = {
   uiDeviceDepth?: "behind" | "front";
   plateBrightness: number;
   plateContrast: number;
+  /** Full CSS filter string for the plate (overrides brightness/contrast when set). */
+  plateFilter?: string;
+  /** CSS filter for the segmented person cutout (separate from the plate grade). */
+  bodyFilter?: string;
   plateGradeMode?: "static" | "timedRamp" | "rightElbow";
   /** Snapshot-only finished modes for PNG cover */
   snapshotFinishedTrace?: boolean;

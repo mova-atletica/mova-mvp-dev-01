@@ -1,0 +1,70 @@
+{
+ "effects": [
+  {
+   "id": "skeleton-overlay",
+   "order": 0,
+   "config": {
+    "boneColor": "#00ff9d",
+    "jointSize": 11,
+    "showBones": true,
+    "boneWeight": 8,
+    "jointColor": "#00ff00",
+    "showJoints": true,
+    "showSkeleton": true,
+    "boneLineStyle": "dashed",
+    "selectedBones": [
+     "5-7",
+     "7-9",
+     "11-13",
+     "13-15",
+     "5-11"
+    ],
+    "selectedJoints": [
+     1,
+     3,
+     5,
+     7,
+     9,
+     11,
+     13,
+     15
+    ]
+   },
+   "enabled": true
+  },
+  {
+   "id": "mobility-geometry",
+   "order": 1,
+   "config": {
+    "mobilityGeometryArcs": [
+     {
+      "id": "marc-e74e16fc",
+      "color": "#ffffff",
+      "joint": "left_shoulder",
+      "opacity": 1,
+      "arcRadius": 40,
+      "lineStyle": "solid",
+      "lineWidth": 1
+     }
+    ],
+    "mobilityGeometryAxes": [
+     {
+      "id": "max-ffc043dc",
+      "color": "#ffffff",
+      "orient": "vertical",
+      "target": "left_hip",
+      "opacity": 1,
+      "capStyle": "tick",
+      "lineStyle": "dashed",
+      "lineWidth": 1,
+      "lineLength": 970
+     }
+    ],
+    "showMobilityGeometry": true
+   },
+   "enabled": true
+  }
+ ],
+ "version": 1,
+ "updatedAt": "2026-09-30T23:28:20.393Z"
+}
