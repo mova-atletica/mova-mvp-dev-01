@@ -5,6 +5,13 @@ import { useEffect, useId, useMemo, useRef, useState, type CSSProperties, type P
 import ArchiveNavShell from "@/components/archive/ArchiveNavShell";
 import ThemeToggle from "@/components/ThemeToggle";
 import { MOVA_APP_STORE_ICON_SRC, MOVA_APP_STORE_URL } from "@/lib/appStore";
+import {
+  BRAND_COLOR_RATIONALE,
+  BRAND_PALETTES,
+  RADIUS_SCALE,
+  SPACING_SCALE,
+  TOKEN_SWATCHES,
+} from "@/lib/designSystemMockData";
 import { Signature, SignatureField, useMotionClock, usePrefersReducedMotion, type MotionMode, type SignatureKind } from "./Signature";
 import {
   EXERCISES,
@@ -37,13 +44,12 @@ function sectionFromHash(hash: string): IOSSectionId | undefined {
 
 function Section({
   id,
-  index,
   title,
   children,
   body,
 }: {
   id: string;
-  index: string;
+  index?: string;
   title: string;
   body: string;
   children: ReactNode;
@@ -51,14 +57,29 @@ function Section({
   return (
     <section id={id} className="ios-section">
       <div className="ios-section-head">
-        <div className="ios-index">{index}</div>
-        <div>
-          <h2>{title}</h2>
-          <p>{body}</p>
-        </div>
+        <h2>{title}</h2>
+        <p>{body}</p>
       </div>
       {children}
     </section>
+  );
+}
+
+function FoundationPanel({
+  title,
+  description,
+  children,
+}: {
+  title: string;
+  description?: string;
+  children: ReactNode;
+}) {
+  return (
+    <div className="ios-foundation-panel">
+      <p className="ios-foundation-label">{title}</p>
+      {description ? <p className="ios-foundation-description">{description}</p> : null}
+      {children}
+    </div>
   );
 }
 
@@ -824,7 +845,7 @@ export default function IOSDesignSystemClient({
   const [section, setSection] = useState<IOSSectionId>(initialSection ?? "overview");
   const contentScrollRef = useRef<HTMLDivElement>(null);
   const [motion, setMotion] = useState<MotionMode>("live");
-  const [exercise, setExercise] = useState<ExerciseId>("pullups");
+  const [exercise, setExercise] = useState<ExerciseId>("squat");
   const [motionReplay, setMotionReplay] = useState(0);
   const [dataReplay, setDataReplay] = useState(0);
   const [trendSport, setTrendSport] = useState("pullups");
@@ -967,16 +988,24 @@ export default function IOSDesignSystemClient({
       </header>
 
       <div ref={contentScrollRef} className="ios-ds min-h-0 min-w-0 flex-1 overflow-y-auto">
-        <div className="ios-shell">
+        <div
+          className="ios-shell mx-auto w-full max-w-5xl py-8 sm:py-10"
+          style={{ paddingLeft: "1.5rem", paddingRight: "1.5rem" }}
+        >
         {section === "overview" ? (
         <>
+        <Section
+          id="overview-heading"
+          title="Design System Overview"
+          body="iOS is the product athletes and coaches use. Web was the prototyping ground and remains the API / account layer. This page documents the iOS design system that grew from that web foundation."
+        >
         <section className="ios-hero" id="overview">
           <div>
             <span className="ios-kicker">From web foundation to shipped iPhone app</span>
             <h2>Motion, drawn from the movement itself.</h2>
             <p>
-              The web app was where Mova tested ideas quickly. The iOS app carries that foundation into production:
-              SwiftUI, on-device pose tracking, and a visual language built from motion data instead of photographs.
+              The web app was where Mova tested ideas quickly. iOS carries that foundation into production:
+              SwiftUI, on-device pose tracking, and a visual language built from motion data.
               This page recreates the iOS components and their animation in the browser with CSS and SVG.
             </p>
             <div className="ios-actions">
@@ -994,11 +1023,11 @@ export default function IOSDesignSystemClient({
             </div>
             <div
               className="ios-sig-content"
-              style={{ position: "absolute", left: 20, right: 20, bottom: 18, display: "flex", justifyContent: "space-between", alignItems: "center", gap: 12 }}
+              style={{ position: "absolute", left: 20, right: 20, bottom: 18, display: "flex", flexWrap: "wrap", justifyContent: "space-between", alignItems: "center", gap: 12 }}
             >
               <div>
-                <div style={{ fontSize: 16, fontWeight: 600 }}>{SPORT_COLORS[exercise].label} road</div>
-                <div style={{ fontSize: 11, color: "var(--muted)" }}>Signature study · road page hero</div>
+                <div style={{ fontSize: 16, fontWeight: 600 }}>{SPORT_COLORS[exercise].label}</div>
+                <div style={{ fontSize: 11, color: "var(--muted)" }}>Signature study</div>
               </div>
               <div className="ios-segmented" role="group" aria-label="Exercise">
                 {EXERCISES.map((item) => (
@@ -1045,55 +1074,186 @@ export default function IOSDesignSystemClient({
             </ul>
           </div>
         </div>
+        </Section>
         </>
         ) : null}
 
         {section === "foundations" ? (
         <Section
           id="foundations"
-          index="02"
-          title="Foundations"
-          body="Dark monochrome surfaces keep attention on the movement. Each exercise has its own accent, and neutral ivory and silver are reserved for account-wide stats so they don't read as a sport."
+          title="Design System Foundations"
+          body="The iOS foundations carry forward the web brand system: Stoic Onyx structure, sparse accents, monospaced type, and the dotted motion grid. iOS keeps that monochrome base and adds exercise colors for motion signatures, charts, and readouts."
         >
-          <div className="ios-grid ios-grid-4">
-            {[
-              ["Pull-ups", "#ff8a2a", "#e85a18", "#ffb56a"],
-              ["Push-ups", "#6eb6d4", "#3d6f9a", "#9fd4ee"],
-              ["Squat", "#86c48a", "#3f7a62", "#b7e4ba"],
-              ["Plank", "#b1a5c8", "#665a86", "#cec4e4"],
-              ["Handstand", "#5fc4b6", "#2c756e", "#98ddd2"],
-              ["Studio", "#d8a874", "#6d5a48", "#ecd0ad"],
-              ["Streak · ivory", "#cfc8b8", "#6f6a60", "#ece6d8"],
-              ["Sessions · silver", "#9aa3ad", "#4a5159", "#c9d0d7"],
-            ].map(([name, glow, counter, line]) => (
-              <div className="ios-swatch" key={name}>
-                <div
-                  className="ios-swatch-color"
-                  style={{
-                    background: `radial-gradient(ellipse 80% 90% at 80% 10%, ${glow}, transparent 70%), radial-gradient(ellipse 70% 90% at 0% 100%, ${counter}, transparent 75%), #15191e`,
-                  }}
-                />
-                <div className="ios-swatch-meta">
-                  <b>{name}</b>
-                  <span>
-                    {glow} · {line}
-                  </span>
-                </div>
-              </div>
-            ))}
-          </div>
+          <div className="ios-foundation-stack">
+            <FoundationPanel
+              title="Color story"
+              description="The same color story as the web design system, carried into the iPhone app."
+            >
+              <ul className="ios-foundation-list">
+                <li>
+                  <span>Approach. </span>
+                  {BRAND_COLOR_RATIONALE.approach}
+                </li>
+                <li>
+                  <span>Tone. </span>
+                  {BRAND_COLOR_RATIONALE.tone}
+                </li>
+                <li>
+                  <span>Usage split. </span>
+                  {BRAND_COLOR_RATIONALE.usageSplit}
+                </li>
+                <li>
+                  <span>iOS. </span>
+                  Page backgrounds stay monochrome, with neutral highlights and shadows. Exercise color appears on signatures, charts, metrics, and selected states, so color identifies the movement.
+                </li>
+              </ul>
+            </FoundationPanel>
 
-          <div className="ios-grid ios-grid-2" style={{ marginTop: 16 }}>
-            <div className="ios-panel">
-              <div className="ios-panel-title">
-                <h3>Surfaces</h3>
-                <span>Dark mode</span>
+            <FoundationPanel
+              title="Brand palette · product"
+              description="Onyx and the brand accents from the web design system. iOS uses the same Live Green accent and builds its neutral surfaces from the same monochrome approach."
+            >
+              <div className="ios-ramp-stack">
+                {BRAND_PALETTES.filter((palette) => palette.tier !== "archive").map((palette) => (
+                  <div key={palette.id}>
+                    <div className="ios-ramp-title">
+                      <b>{palette.name}</b>
+                      <span>{palette.role}</span>
+                    </div>
+                    <p className="ios-foundation-description">{palette.rationale}</p>
+                    <div className="ios-ramp">
+                      {palette.steps.map((step) => (
+                        <div key={`${palette.id}-${step.step}`} className="ios-ramp-step">
+                          <div style={{ background: step.hex }} title={step.hex} />
+                          <span>{step.step}</span>
+                          <span>{step.hex}</span>
+                        </div>
+                      ))}
+                    </div>
+                  </div>
+                ))}
               </div>
-              <div className="ios-grid ios-grid-3">
+            </FoundationPanel>
+
+            <FoundationPanel
+              title="Brand archive"
+              description="Kept for brand continuity, as on the web. Anatomical Parchment is the source of the warm ivory text used on iOS dark surfaces."
+            >
+              <div className="ios-ramp-stack">
+                {BRAND_PALETTES.filter((palette) => palette.tier === "archive").map((palette) => (
+                  <div key={palette.id}>
+                    <div className="ios-ramp-title">
+                      <b>{palette.name}</b>
+                      <span>{palette.role}</span>
+                      <em>Demoted</em>
+                    </div>
+                    <p className="ios-foundation-description">{palette.rationale}</p>
+                    <div className="ios-ramp">
+                      {palette.steps.map((step) => (
+                        <div key={`${palette.id}-${step.step}`} className="ios-ramp-step">
+                          <div style={{ background: step.hex }} title={step.hex} />
+                          <span>{step.step}</span>
+                          <span>{step.hex}</span>
+                        </div>
+                      ))}
+                    </div>
+                  </div>
+                ))}
+              </div>
+            </FoundationPanel>
+
+            <FoundationPanel
+              title="Exercise colors"
+              description="iOS gives each exercise its own accent for signatures, charts, metrics, and selection. Ivory and silver stay neutral for account-wide stats."
+            >
+              <div className="ios-grid ios-grid-4">
+                {[
+                  ["Pull-ups", "pullups"],
+                  ["Push-ups", "pushups"],
+                  ["Squat", "squat"],
+                  ["Plank", "plank"],
+                  ["Handstand", "handstand"],
+                  ["Studio", "studio"],
+                ].map(([name, key]) => (
+                  <div className="ios-swatch" key={key}>
+                    <div className="ios-swatch-color ios-swatch-field">
+                      <SignatureField sport={key} />
+                    </div>
+                    <div className="ios-swatch-meta">
+                      <b>{name}</b>
+                      <span>
+                        {SPORT_COLORS[key].glow} · {SPORT_COLORS[key].line}
+                      </span>
+                    </div>
+                  </div>
+                ))}
+                {[
+                  ["Streak · ivory", "#cfc8b8", "#6f6a60", "#ece6d8"],
+                  ["Sessions · silver", "#9aa3ad", "#4a5159", "#c9d0d7"],
+                ].map(([name, glow, counter, line]) => (
+                  <div className="ios-swatch" key={name}>
+                    <div className="ios-swatch-color ios-swatch-field">
+                      <div className="ios-field" style={{ "--glow": glow, "--counter": counter } as CSSProperties} />
+                    </div>
+                    <div className="ios-swatch-meta">
+                      <b>{name}</b>
+                      <span>
+                        {glow} · {line}
+                      </span>
+                    </div>
+                  </div>
+                ))}
+              </div>
+            </FoundationPanel>
+
+            <FoundationPanel
+              title="Semantic theme tokens"
+              description="Web maps brand ramps to CSS variables. iOS maps the same roles to SwiftUI palette colors for dark and light appearance."
+            >
+              <div className="ios-table-wrap">
+                <table className="ios-token-table">
+                  <thead>
+                    <tr>
+                      <th>Role</th>
+                      <th>Web token</th>
+                      <th>Web dark</th>
+                      <th>iOS dark</th>
+                      <th>iOS light</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {[
+                      ["Background", "--background", TOKEN_SWATCHES[0].dark.hex, "#0b0d10", "#efeadd"],
+                      ["Primary text", "--foreground", TOKEN_SWATCHES[1].dark.hex, "#f1ece1", "#16130e"],
+                      ["Surface", "--surface", TOKEN_SWATCHES[2].dark.hex, "#15191e", "#f6f1e5"],
+                      ["Secondary text", "--muted-foreground", TOKEN_SWATCHES[3].dark.hex, "#f1ece1 · 60%", "#16130e · 62%"],
+                      ["Elevated surface", "--card-bg", TOKEN_SWATCHES[5].dark.hex, "#1c2127", "#fbf7ec"],
+                      ["Accent", "Live Green", "#23D600", "#23D600", "#23D600"],
+                    ].map(([role, token, web, dark, light]) => (
+                      <tr key={role}>
+                        <td>{role}</td>
+                        <td><code>{token}</code></td>
+                        {[web, dark, light].map((value, index) => (
+                          <td key={index}>
+                            <span className="ios-token-swatch">
+                              <i style={{ background: value.split(" ")[0] }} />
+                              {value}
+                            </span>
+                          </td>
+                        ))}
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+              <div className="ios-grid ios-grid-3" style={{ marginTop: 16 }}>
                 {[
                   ["Background", "#0b0d10"],
+                  ["Background alt", "#0f1216"],
                   ["Surface", "#15191e"],
+                  ["Surface high", "#1c2127"],
                   ["Text", "#f1ece1"],
+                  ["Live Green", "#23D600"],
                 ].map(([name, hex]) => (
                   <div key={name} className="ios-swatch">
                     <div className="ios-swatch-color" style={{ background: hex, height: 60 }} />
@@ -1105,32 +1265,93 @@ export default function IOSDesignSystemClient({
                 ))}
               </div>
               <p className="ios-note">
-                Page backgrounds use a monochrome gradient from #8d939b highlights to #050607 shadows. Signature
-                surfaces add a field of dots inspired by Japanese grid paper.
+                Page backgrounds use a monochrome gradient: #8d939b highlights at low opacity and #050607 shadows over the #0b0d10 background. The colored signatures sit on top of that neutral field.
               </p>
+            </FoundationPanel>
+
+            <FoundationPanel
+              title="Typography"
+              description="Web uses Roboto and Roboto Mono. iOS uses the system monospaced face, with the same hierarchy for titles, metrics, body text, and uppercase labels."
+            >
+              <div className="ios-type-samples">
+                {(
+                  [
+                    ["Display / mono hero", "84 reps", { fontSize: 30, fontWeight: 500 }],
+                    ["Section title", "Sport summary", { fontSize: 20, fontWeight: 600 }],
+                    ["Body", "Descriptive motion trends for practice.", { fontSize: 14, fontWeight: 300 }],
+                    ["Meta / uppercase", "PULL-UPS · WEEK", { fontSize: 10, fontWeight: 600, letterSpacing: "0.14em" }],
+                    ["Large title · 34", "Account", { fontSize: 34, fontWeight: 600 }],
+                    ["Metric · 40", "42", { fontSize: 40, fontWeight: 300 }],
+                    ["Caption · 11", "Today · 3 sets", { fontSize: 11, fontWeight: 400 }],
+                  ] as [string, string, CSSProperties][]
+                ).map(([label, sample, style]) => (
+                  <div key={label}>
+                    <p className="ios-foundation-label">{label}</p>
+                    <p style={{ margin: 0, color: "var(--ink)", ...style }}>{sample}</p>
+                  </div>
+                ))}
+              </div>
+            </FoundationPanel>
+
+            <div className="ios-grid ios-grid-2">
+              <FoundationPanel title="Spacing" description="The 4px base rhythm from the web design system, used for iOS padding and gaps.">
+                <div className="ios-scale-list">
+                  {SPACING_SCALE.map((step) => (
+                    <div key={step.token} className="ios-scale-row">
+                      <span>{step.px}px</span>
+                      <i style={{ width: step.px * 2 }} />
+                    </div>
+                  ))}
+                </div>
+              </FoundationPanel>
+              <FoundationPanel title="Radius" description="Control, card, and shell radii. iOS signature cards use continuous corners within this range.">
+                <div className="ios-scale-list">
+                  {[
+                    ...RADIUS_SCALE,
+                    { label: "sheet", px: 8, use: "sheets and road cards" },
+                    { label: "signature", px: 16, use: "activity thumbnails and signature cards" },
+                  ].map((radius) => (
+                    <div key={`${radius.label}-${radius.px}`} className="ios-radius-row">
+                      <i style={{ borderRadius: radius.px }} />
+                      <div>
+                        <b>
+                          {radius.label} · {radius.px}px
+                        </b>
+                        <span>{radius.use}</span>
+                      </div>
+                    </div>
+                  ))}
+                </div>
+              </FoundationPanel>
             </div>
-            <div className="ios-panel">
-              <div className="ios-panel-title">
-                <h3>Typography</h3>
-                <span>System monospaced</span>
+
+            <FoundationPanel
+              title="Grid / atmosphere"
+              description="The web design system uses Muybridge-inspired dotted fields and film-strip frames. iOS signature surfaces continue that dotted field, with dots tinted by the exercise color, and the chronograph stacks frames of one repetition."
+            >
+              <div className="ios-grid ios-grid-2">
+                <div>
+                  <p className="ios-foundation-label">Web · dotted field</p>
+                  <div className="ios-atmosphere ios-atmosphere-web" />
+                </div>
+                <div>
+                  <p className="ios-foundation-label">iOS · exercise-tinted dot grid</p>
+                  <div className="ios-atmosphere ios-swatch-field">
+                    <SignatureField sport="squat" />
+                  </div>
+                </div>
               </div>
-              <div className="ios-type-row">
-                <span>Large title · 34</span>
-                <span style={{ fontSize: 30, fontWeight: 600, color: "var(--ink)" }}>Account</span>
+              <div className="ios-filmstrip">
+                {Array.from({ length: 8 }, (_, i) => (
+                  <div key={i} style={{ opacity: 0.55 + (i % 4) * 0.1 }} title={`Frame ${i + 1}`}>
+                    <Signature exercise="squat" kind="chronograph" mode="still" />
+                  </div>
+                ))}
               </div>
-              <div className="ios-type-row">
-                <span>Title · 17 semibold</span>
-                <span style={{ fontSize: 17, fontWeight: 600, color: "var(--ink)" }}>Pull-up road</span>
-              </div>
-              <div className="ios-type-row">
-                <span>Metric · 40</span>
-                <span style={{ fontSize: 34, color: "var(--ink)" }}>42</span>
-              </div>
-              <div className="ios-type-row" style={{ borderBottom: 0 }}>
-                <span>Caption · 11</span>
-                <span style={{ fontSize: 11 }}>Today · 3 sets</span>
-              </div>
-            </div>
+              <p className="ios-note">
+                The film strip nods to sequential photography, the same lineage as the motion trails in Studio and the stacked frames of the iOS chronograph.
+              </p>
+            </FoundationPanel>
           </div>
         </Section>
         ) : null}
@@ -1172,7 +1393,7 @@ export default function IOSDesignSystemClient({
                   <ActivityRow key={item.title} item={item} onLongPress={onActivityLongPress} />
                 ))}
               </div>
-              <p className="ios-note">
+              <p className="ios-note ios-note-emphasis">
                 In the app, thumbnails use the athlete&apos;s recorded pose data when it is available, and fall back to
                 the modeled chronograph and angle signature. Primary metrics and joint ranges use the sport color.
                 Press and hold a row to see the long-press feedback.
@@ -1282,6 +1503,13 @@ export default function IOSDesignSystemClient({
 
         {section === "patterns" ? (
         <>
+        <Section
+          id="patterns"
+          title="Patterns"
+          body="Composed iOS motion and interaction patterns: the motion studies that shaped production signatures, and the haptic feedback that accompanies actions on iPhone."
+        >
+          <></>
+        </Section>
         <Section
           id="motion"
           index="04"
@@ -1486,34 +1714,6 @@ export default function IOSDesignSystemClient({
         </Section>
         ) : null}
 
-        {section === "overview" ? (
-        <Section
-          id="try"
-          index="07"
-          title="Try the iOS app"
-          body="The recreations on this page show the design. The App Store build is the production app, with live camera tracking, recorded motion, and real haptic feedback on iPhone."
-        >
-          <div className="ios-panel" style={{ display: "flex", flexWrap: "wrap", alignItems: "center", justifyContent: "space-between", gap: 18, padding: 26 }}>
-            <div style={{ display: "flex", alignItems: "center", gap: 16 }}>
-              {/* eslint-disable-next-line @next/next/no-img-element */}
-              <img src={MOVA_APP_STORE_ICON_SRC} alt="Mova Atlética app icon" width={64} height={64} style={{ borderRadius: 14 }} />
-              <div>
-                <div style={{ fontSize: 18, fontWeight: 600 }}>Mova Atlética</div>
-                <div style={{ fontSize: 12, color: "var(--muted)", marginTop: 4 }}>iPhone · App Store</div>
-              </div>
-            </div>
-            <div className="ios-actions">
-              <a className="ios-btn ios-btn-primary" href={MOVA_APP_STORE_URL} target="_blank" rel="noreferrer">
-                Download on the App Store
-              </a>
-            </div>
-          </div>
-        </Section>
-        ) : null}
-
-        <footer className="ios-footer">
-          <span>Mova Atlética · iOS design system</span>
-        </footer>
         </div>
       </div>
     </div>

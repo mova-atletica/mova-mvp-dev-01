@@ -9,8 +9,9 @@
   --green: #23d600;
   color: var(--ink);
   background:
-    radial-gradient(ellipse 80% 50% at 20% -10%, rgba(141, 147, 155, 0.16), transparent 60%),
-    radial-gradient(ellipse 70% 60% at 100% 100%, rgba(5, 6, 7, 0.9), transparent 70%),
+    radial-gradient(ellipse 420px 420px at 18% 4%, rgba(141, 147, 155, 0.13), transparent 70%),
+    radial-gradient(ellipse 460px 460px at 70% 96%, rgba(5, 6, 7, 0.85), transparent 72%),
+    radial-gradient(ellipse 300px 300px at 96% 42%, rgba(141, 147, 155, 0.06), transparent 70%),
     var(--bg);
   min-height: 100%;
   font-family: ui-monospace, "SF Mono", SFMono-Regular, Menlo, var(--font-roboto-mono), monospace;
@@ -23,9 +24,7 @@
 }
 
 .ios-shell {
-  max-width: 1180px;
-  margin: 0 auto;
-  padding: 8px 24px 64px;
+  padding-bottom: 64px;
 }
 
 .ios-topbar {
@@ -113,37 +112,41 @@
 }
 
 .ios-section {
-  padding: 24px 0 8px;
+  padding: 0 0 8px;
   scroll-margin-top: 64px;
 }
 
-.ios-section-head {
-  display: grid;
-  grid-template-columns: 120px 1fr;
-  gap: 24px;
-  margin-bottom: 28px;
+.ios-section + .ios-section {
+  margin-top: 40px;
 }
 
-.ios-section-head .ios-index {
-  font-size: 12px;
-  color: var(--faint);
-  padding-top: 8px;
+.ios-section-head {
+  margin-bottom: 32px;
 }
 
 .ios-section-head h2 {
-  margin: 0 0 10px;
-  font-size: clamp(26px, 3.4vw, 38px);
-  font-weight: 500;
-  letter-spacing: -0.02em;
-  line-height: 1.1;
+  margin: 0;
+  font-family: var(--font-roboto), ui-sans-serif, system-ui, sans-serif;
+  font-size: 24px;
+  font-weight: 600;
+  letter-spacing: -0.025em;
+  line-height: 1.2;
 }
 
 .ios-section-head p {
-  margin: 0;
-  max-width: 62ch;
+  margin: 8px 0 0;
+  max-width: 42rem;
   color: var(--muted);
+  font-family: var(--font-roboto), ui-sans-serif, system-ui, sans-serif;
   font-size: 14px;
-  line-height: 1.65;
+  font-weight: 300;
+  line-height: 1.6;
+}
+
+@media (min-width: 640px) {
+  .ios-section-head h2 {
+    font-size: 30px;
+  }
 }
 
 .ios-hero {
@@ -155,11 +158,11 @@
 }
 
 .ios-hero h2 {
-  margin: 12px 0 18px;
-  font-size: clamp(34px, 5vw, 58px);
-  line-height: 1.02;
+  margin: 10px 0 14px;
+  font-size: clamp(22px, 2.4vw, 30px);
+  line-height: 1.15;
   font-weight: 500;
-  letter-spacing: -0.03em;
+  letter-spacing: -0.02em;
 }
 
 .ios-hero p {
@@ -277,7 +280,7 @@
 
 .ios-panel {
   position: relative;
-  border-radius: 22px;
+  border-radius: 12px;
   border: 1px solid var(--line);
   background: rgba(241, 236, 225, 0.025);
   padding: 18px;
@@ -309,23 +312,33 @@
   line-height: 1.6;
 }
 
+.ios-note-emphasis {
+  margin-top: 14px;
+  padding: 14px 16px;
+  border-radius: 12px;
+  border: 1px solid rgba(241, 236, 225, 0.16);
+  background: rgba(241, 236, 225, 0.06);
+  color: var(--ink);
+  font-size: 13px;
+  line-height: 1.65;
+}
+
 .ios-field {
   position: absolute;
   inset: 0;
   pointer-events: none;
-  background:
-    radial-gradient(ellipse 85% 75% at 78% 18%, color-mix(in srgb, var(--glow) 42%, transparent), transparent 70%),
-    radial-gradient(ellipse 70% 80% at 8% 100%, color-mix(in srgb, var(--counter) 55%, transparent), transparent 72%),
-    linear-gradient(145deg, #1a1e24, #111419);
+  background-color: #15191e;
+  background-image:
+    radial-gradient(ellipse 115% 115% at 12% 4%, color-mix(in srgb, var(--glow) 78%, transparent), transparent),
+    radial-gradient(ellipse 95% 95% at 100% 100%, color-mix(in srgb, var(--counter) 42%, transparent), transparent);
 }
 
 .ios-field::after {
   content: "";
   position: absolute;
   inset: 0;
-  background-image: radial-gradient(circle, rgba(241, 236, 225, 0.16) 0.7px, transparent 1px);
-  background-size: 9px 9px;
-  mask-image: linear-gradient(180deg, rgba(0, 0, 0, 0.9), rgba(0, 0, 0, 0.35));
+  background-image: radial-gradient(circle, color-mix(in srgb, var(--glow) 38%, transparent) 0.7px, transparent 1px);
+  background-size: 11px 11px;
 }
 
 .ios-sig-card {
@@ -1060,6 +1073,256 @@
 
 .ios-footer a {
   color: var(--ink);
+}
+
+.ios-foundation-stack {
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+}
+
+.ios-foundation-panel {
+  border-radius: 12px;
+  padding: 16px;
+  border: 1px solid var(--line);
+  background: var(--surface);
+}
+
+@media (min-width: 640px) {
+  .ios-foundation-panel {
+    padding: 20px;
+  }
+}
+
+.ios-foundation-label {
+  margin: 0 0 4px;
+  font-size: 10px;
+  font-weight: 600;
+  letter-spacing: 0.14em;
+  text-transform: uppercase;
+  color: var(--muted);
+}
+
+.ios-foundation-description {
+  margin: 0 0 12px;
+  font-size: 12px;
+  font-weight: 300;
+  line-height: 1.6;
+  color: var(--muted);
+}
+
+.ios-foundation-list {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  display: grid;
+  gap: 12px;
+  font-size: 12px;
+  font-weight: 300;
+  line-height: 1.6;
+  color: var(--muted);
+}
+
+.ios-foundation-list span {
+  color: var(--ink);
+  font-weight: 500;
+}
+
+.ios-ramp-stack {
+  display: grid;
+  gap: 32px;
+}
+
+.ios-ramp-title {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 4px 12px;
+  margin-bottom: 8px;
+}
+
+.ios-ramp-title b {
+  font-size: 14px;
+  font-weight: 500;
+}
+
+.ios-ramp-title span,
+.ios-ramp-title em {
+  font-size: 11px;
+  font-style: normal;
+  color: var(--muted);
+}
+
+.ios-ramp-title em {
+  padding: 2px 6px;
+  border: 1px solid var(--line);
+  border-radius: 4px;
+  font-size: 9px;
+  font-weight: 600;
+  letter-spacing: 0.1em;
+  text-transform: uppercase;
+}
+
+.ios-ramp {
+  display: flex;
+  gap: 4px;
+  overflow-x: auto;
+  padding-bottom: 4px;
+}
+
+.ios-ramp-step {
+  width: 56px;
+  flex: none;
+}
+
+.ios-ramp-step div {
+  height: 48px;
+  margin-bottom: 6px;
+  border-radius: 6px;
+  border: 1px solid var(--line);
+}
+
+.ios-ramp-step span {
+  display: block;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: 9px;
+  color: var(--muted);
+}
+
+.ios-swatch-field {
+  position: relative;
+  overflow: hidden;
+}
+
+.ios-table-wrap {
+  overflow-x: auto;
+  border-radius: 8px;
+  border: 1px solid var(--line);
+  background: var(--bg);
+}
+
+.ios-token-table {
+  width: 100%;
+  min-width: 640px;
+  border-collapse: collapse;
+  text-align: left;
+  font-size: 11px;
+  color: var(--muted);
+}
+
+.ios-token-table th {
+  padding: 8px 12px;
+  font-weight: 500;
+  background: rgba(241, 236, 225, 0.04);
+}
+
+.ios-token-table td {
+  padding: 8px 12px;
+  border-top: 1px solid var(--line);
+}
+
+.ios-token-table td:first-child {
+  color: var(--ink);
+  font-weight: 500;
+}
+
+.ios-token-swatch {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  white-space: nowrap;
+}
+
+.ios-token-swatch i {
+  width: 12px;
+  height: 12px;
+  border-radius: 3px;
+  border: 1px solid var(--line);
+}
+
+.ios-type-samples {
+  display: grid;
+  gap: 20px;
+}
+
+.ios-scale-list {
+  display: grid;
+  gap: 10px;
+}
+
+.ios-scale-row,
+.ios-radius-row {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+}
+
+.ios-scale-row span {
+  width: 36px;
+  font-size: 10px;
+  color: var(--muted);
+}
+
+.ios-scale-row i {
+  display: block;
+  height: 12px;
+  border-radius: 3px;
+  background: rgba(241, 236, 225, 0.35);
+}
+
+.ios-radius-row > i {
+  width: 56px;
+  height: 40px;
+  flex: none;
+  border: 1px solid var(--line);
+  background: rgba(241, 236, 225, 0.06);
+}
+
+.ios-radius-row b {
+  display: block;
+  font-size: 14px;
+  font-weight: 500;
+}
+
+.ios-radius-row span {
+  display: block;
+  font-size: 11px;
+  color: var(--muted);
+}
+
+.ios-atmosphere {
+  position: relative;
+  height: 112px;
+  overflow: hidden;
+  border-radius: 8px;
+  border: 1px solid var(--line);
+}
+
+.ios-atmosphere-web {
+  background-color: #181a1a;
+  background-image: radial-gradient(circle, rgba(238, 240, 241, 0.14) 1px, transparent 1px);
+  background-size: 22px 22px;
+}
+
+.ios-filmstrip {
+  display: flex;
+  gap: 6px;
+  overflow-x: auto;
+  margin-top: 16px;
+  padding-bottom: 4px;
+}
+
+.ios-filmstrip > div {
+  position: relative;
+  width: 48px;
+  height: 64px;
+  flex: none;
+  overflow: hidden;
+  border-radius: 4px;
+  border: 1px solid var(--line);
+  background: #15191e;
 }
 
 @media (max-width: 860px) {
