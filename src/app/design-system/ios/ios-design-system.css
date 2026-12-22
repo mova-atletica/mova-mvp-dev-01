@@ -13,7 +13,7 @@
     radial-gradient(ellipse 460px 460px at 70% 96%, rgba(5, 6, 7, 0.85), transparent 72%),
     radial-gradient(ellipse 300px 300px at 96% 42%, rgba(141, 147, 155, 0.06), transparent 70%),
     var(--bg);
-  min-height: 100%;
+  min-height: 0;
   font-family: ui-monospace, "SF Mono", SFMono-Regular, Menlo, var(--font-roboto-mono), monospace;
   -webkit-font-smoothing: antialiased;
 }
@@ -124,28 +124,29 @@
   margin-bottom: 32px;
 }
 
-.ios-section-head h2 {
+.ios-section-head h1 {
   margin: 0;
-  font-family: var(--font-roboto), ui-sans-serif, system-ui, sans-serif;
+  font-family: var(--font-roboto-mono), ui-monospace, monospace;
   font-size: 24px;
   font-weight: 600;
   letter-spacing: -0.025em;
-  line-height: 1.2;
+  line-height: 32px;
 }
 
 .ios-section-head p {
   margin: 8px 0 0;
   max-width: 42rem;
   color: var(--muted);
-  font-family: var(--font-roboto), ui-sans-serif, system-ui, sans-serif;
+  font-family: var(--font-roboto-mono), ui-monospace, monospace;
   font-size: 14px;
   font-weight: 300;
-  line-height: 1.6;
+  line-height: 20px;
 }
 
 @media (min-width: 640px) {
-  .ios-section-head h2 {
+  .ios-section-head h1 {
     font-size: 30px;
+    line-height: 36px;
   }
 }
 

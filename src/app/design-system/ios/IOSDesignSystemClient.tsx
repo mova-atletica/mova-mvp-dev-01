@@ -4,7 +4,7 @@ import Link from "next/link";
 import { useEffect, useId, useMemo, useRef, useState, type CSSProperties, type PointerEvent, type ReactNode } from "react";
 import ArchiveNavShell from "@/components/archive/ArchiveNavShell";
 import ThemeToggle from "@/components/ThemeToggle";
-import { MOVA_APP_STORE_ICON_SRC, MOVA_APP_STORE_URL } from "@/lib/appStore";
+import { MOVA_APP_STORE_URL } from "@/lib/appStore";
 import {
   BRAND_COLOR_RATIONALE,
   BRAND_PALETTES,
@@ -57,7 +57,7 @@ function Section({
   return (
     <section id={id} className="ios-section">
       <div className="ios-section-head">
-        <h2>{title}</h2>
+        <h1>{title}</h1>
         <p>{body}</p>
       </div>
       {children}
@@ -1010,8 +1010,6 @@ export default function IOSDesignSystemClient({
             </p>
             <div className="ios-actions">
               <a className="ios-btn ios-btn-primary" href={MOVA_APP_STORE_URL} target="_blank" rel="noreferrer">
-                {/* eslint-disable-next-line @next/next/no-img-element */}
-                <img src={MOVA_APP_STORE_ICON_SRC} alt="" />
                 Download on the App Store
               </a>
             </div>
