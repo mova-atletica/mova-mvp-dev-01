@@ -2295,7 +2295,32 @@ function DesignSystemBody({
             </p>
             <p className="text-sm font-medium">Mova Atlética</p>
           </div>
-          <ThemeToggle />
+          <div className="flex items-center gap-3">
+            <nav
+              className="inline-flex rounded-full p-[3px]"
+              aria-label="Design system platform"
+              style={{
+                background: "color-mix(in srgb, var(--foreground) 6%, transparent)",
+                border: "1px solid var(--border)",
+              }}
+            >
+              <span
+                aria-current="page"
+                className="rounded-full px-3 py-1.5 text-xs"
+                style={{ background: "var(--foreground)", color: "var(--background)" }}
+              >
+                Web
+              </span>
+              <a
+                href="/design-system/ios"
+                className="rounded-full px-3 py-1.5 text-xs"
+                style={{ color: "var(--muted-foreground)" }}
+              >
+                iOS
+              </a>
+            </nav>
+            <ThemeToggle />
+          </div>
         </div>
         <nav className="flex gap-1 overflow-x-auto pb-3" aria-label="Design system sections">
           {SECTIONS.map((s) => {
