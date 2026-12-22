@@ -2,6 +2,8 @@
 
 import Link from "next/link";
 import { useEffect, useId, useMemo, useRef, useState, type CSSProperties, type PointerEvent, type ReactNode } from "react";
+import ArchiveNavShell from "@/components/archive/ArchiveNavShell";
+import ThemeToggle from "@/components/ThemeToggle";
 import { MOVA_APP_STORE_ICON_SRC, MOVA_APP_STORE_URL } from "@/lib/appStore";
 import { Signature, SignatureField, useMotionClock, usePrefersReducedMotion, type MotionMode, type SignatureKind } from "./Signature";
 import {
@@ -14,15 +16,24 @@ import {
 } from "./ios-motion";
 import "./ios-design-system.css";
 
-const SECTIONS = [
-  ["overview", "Overview"],
-  ["foundations", "Foundations"],
-  ["components", "Components"],
-  ["motion", "Motion"],
-  ["data", "Data viz"],
-  ["haptics", "Haptics"],
-  ["try", "Try it"],
-] as const;
+export type IOSSectionId = "overview" | "foundations" | "components" | "patterns" | "dataviz";
+
+const SECTIONS: { id: IOSSectionId; label: string }[] = [
+  { id: "overview", label: "Overview" },
+  { id: "foundations", label: "Foundations" },
+  { id: "components", label: "Components" },
+  { id: "patterns", label: "Patterns" },
+  { id: "dataviz", label: "Data viz" },
+];
+
+function sectionFromHash(hash: string): IOSSectionId | undefined {
+  const id = hash.replace(/^#/, "");
+  if (id === "overview" || id === "try") return "overview";
+  if (id === "foundations" || id === "components") return id;
+  if (id === "motion" || id === "haptics" || id === "patterns") return "patterns";
+  if (id === "data" || id === "dataviz") return "dataviz";
+  return undefined;
+}
 
 function Section({
   id,
@@ -803,7 +814,15 @@ const DIRECTIONS: { kind: SignatureKind | "progress"; title: string; body: strin
   },
 ];
 
-export default function IOSDesignSystemClient() {
+export default function IOSDesignSystemClient({
+  embed = false,
+  initialSection,
+}: {
+  embed?: boolean;
+  initialSection?: IOSSectionId;
+}) {
+  const [section, setSection] = useState<IOSSectionId>(initialSection ?? "overview");
+  const contentScrollRef = useRef<HTMLDivElement>(null);
   const [motion, setMotion] = useState<MotionMode>("live");
   const [exercise, setExercise] = useState<ExerciseId>("pullups");
   const [motionReplay, setMotionReplay] = useState(0);
@@ -835,6 +854,29 @@ export default function IOSDesignSystemClient() {
     setMotionReplay((r) => r + 1);
   }, [exercise, motion]);
 
+  useEffect(() => {
+    if (initialSection) setSection(initialSection);
+  }, [initialSection]);
+
+  useEffect(() => {
+    if (initialSection) return;
+    const fromHash = sectionFromHash(window.location.hash);
+    if (fromHash) setSection(fromHash);
+  }, [initialSection]);
+
+  useEffect(() => {
+    const el = contentScrollRef.current;
+    if (el) el.scrollTop = 0;
+  }, [section]);
+
+  const selectSection = (next: IOSSectionId) => {
+    setSection(next);
+    const url = new URL(window.location.href);
+    url.hash = "";
+    url.searchParams.set("tab", next);
+    window.history.replaceState(null, "", url);
+  };
+
   const trend = useMemo(() => {
     const base: Record<string, number[]> = {
       pullups: [8, 10, 9, 12, 14, 13, 16, 18, 17, 21],
@@ -856,30 +898,78 @@ export default function IOSDesignSystemClient() {
   const labels = ["Sep 2", "Sep 9", "Sep 16", "Sep 23", "Sep 30", "Oct 7", "Oct 14", "Oct 21", "Oct 28", "Nov 4"];
   const sportColor = SPORT_COLORS[trendSport];
 
-  return (
-    <div className="ios-ds">
-      <div className="ios-shell">
-        <header className="ios-topbar">
-          <div className="ios-brand">
-            <span className="ios-kicker">Mova Atlética</span>
-            <h1>iOS design system</h1>
+  const body = (
+    <div className="flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden">
+      <header
+        className="shrink-0"
+        style={{
+          borderBottom: "1px solid var(--border)",
+          background: "color-mix(in srgb, var(--background) 92%, var(--surface))",
+          paddingLeft: "1.5rem",
+          paddingRight: "1.5rem",
+        }}
+      >
+        <div className="flex items-center justify-between gap-3 py-3">
+          <div className="min-w-0">
+            <p className="text-[10px] font-semibold uppercase tracking-[0.14em]" style={{ color: "var(--muted-foreground)" }}>
+              Design system
+            </p>
+            <p className="text-sm font-medium">Mova Atlética</p>
           </div>
-          <nav className="ios-switch" aria-label="Design system platform">
-            <Link href="/design-system">Web</Link>
-            <Link href="/design-system/ios" aria-current="page">
-              iOS
-            </Link>
-          </nav>
-        </header>
-
-        <nav className="ios-nav" aria-label="Sections">
-          {SECTIONS.map(([id, label]) => (
-            <a key={id} href={`#${id}`}>
-              {label}
-            </a>
-          ))}
+          <div className="flex items-center gap-3">
+            <nav
+              className="inline-flex rounded-full p-[3px]"
+              aria-label="Design system platform"
+              style={{
+                background: "color-mix(in srgb, var(--foreground) 6%, transparent)",
+                border: "1px solid var(--border)",
+              }}
+            >
+              <Link
+                href={embed ? "/design-system?embed=1" : "/design-system"}
+                className="rounded-full px-3 py-1.5 text-xs"
+                style={{ color: "var(--muted-foreground)" }}
+              >
+                Web
+              </Link>
+              <span
+                aria-current="page"
+                className="rounded-full px-3 py-1.5 text-xs"
+                style={{ background: "var(--foreground)", color: "var(--background)" }}
+              >
+                iOS
+              </span>
+            </nav>
+            <ThemeToggle />
+          </div>
+        </div>
+        <nav className="flex gap-1 overflow-x-auto pb-3" aria-label="Design system sections">
+          {SECTIONS.map((s) => {
+            const isActive = section === s.id;
+            return (
+              <button
+                key={s.id}
+                type="button"
+                onClick={() => selectSection(s.id)}
+                className="shrink-0 rounded-lg px-3 py-2 text-left transition-colors"
+                style={{
+                  backgroundColor: isActive
+                    ? "color-mix(in srgb, var(--foreground) 10%, transparent)"
+                    : "transparent",
+                  color: isActive ? "var(--foreground)" : "var(--muted-foreground)",
+                }}
+              >
+                <span className="block text-xs font-medium">{s.label}</span>
+              </button>
+            );
+          })}
         </nav>
+      </header>
 
+      <div ref={contentScrollRef} className="ios-ds min-h-0 min-w-0 flex-1 overflow-y-auto">
+        <div className="ios-shell">
+        {section === "overview" ? (
+        <>
         <section className="ios-hero" id="overview">
           <div>
             <span className="ios-kicker">From web foundation to shipped iPhone app</span>
@@ -895,9 +985,6 @@ export default function IOSDesignSystemClient() {
                 <img src={MOVA_APP_STORE_ICON_SRC} alt="" />
                 Download on the App Store
               </a>
-              <Link className="ios-btn" href="/design-system">
-                View the web design system
-              </Link>
             </div>
           </div>
           <div className="ios-sig-card" style={{ aspectRatio: "1 / 0.86" }}>
@@ -933,9 +1020,7 @@ export default function IOSDesignSystemClient() {
               the API and account layer.
             </p>
             <ul>
-              <li>
-                <Link href="/design-system">Web design system and component library</Link>
-              </li>
+              <li>Web design system and component library</li>
               <li>Recording, analysis, and account flows pressure-tested in the browser</li>
             </ul>
           </div>
@@ -960,7 +1045,10 @@ export default function IOSDesignSystemClient() {
             </ul>
           </div>
         </div>
+        </>
+        ) : null}
 
+        {section === "foundations" ? (
         <Section
           id="foundations"
           index="02"
@@ -1045,7 +1133,9 @@ export default function IOSDesignSystemClient() {
             </div>
           </div>
         </Section>
+        ) : null}
 
+        {section === "components" ? (
         <Section
           id="components"
           index="03"
@@ -1188,7 +1278,10 @@ export default function IOSDesignSystemClient() {
             </div>
           </div>
         </Section>
+        ) : null}
 
+        {section === "patterns" ? (
+        <>
         <Section
           id="motion"
           index="04"
@@ -1273,7 +1366,10 @@ export default function IOSDesignSystemClient() {
           </div>
           {reduced ? <p className="ios-note">Reduce Motion is enabled on this device, so the signatures show their finished frames.</p> : null}
         </Section>
+        </>
+        ) : null}
 
+        {section === "dataviz" ? (
         <Section
           id="data"
           index="05"
@@ -1333,7 +1429,9 @@ export default function IOSDesignSystemClient() {
             </div>
           </div>
         </Section>
+        ) : null}
 
+        {section === "patterns" ? (
         <Section
           id="haptics"
           index="06"
@@ -1386,7 +1484,9 @@ export default function IOSDesignSystemClient() {
           </div>
           <p className="ios-note">Switch tabs in the phone preview to trigger the light impact illustration. Long-press an activity row to see the medium impact.</p>
         </Section>
+        ) : null}
 
+        {section === "overview" ? (
         <Section
           id="try"
           index="07"
@@ -1406,18 +1506,33 @@ export default function IOSDesignSystemClient() {
               <a className="ios-btn ios-btn-primary" href={MOVA_APP_STORE_URL} target="_blank" rel="noreferrer">
                 Download on the App Store
               </a>
-              <Link className="ios-btn" href="/design-system">
-                Web design system
-              </Link>
             </div>
           </div>
         </Section>
+        ) : null}
 
         <footer className="ios-footer">
           <span>Mova Atlética · iOS design system</span>
-          <Link href="/design-system">Web design system →</Link>
         </footer>
+        </div>
       </div>
     </div>
+  );
+
+  if (embed) {
+    return (
+      <div
+        className="flex h-[100dvh] w-full flex-col overflow-hidden"
+        style={{ background: "var(--background)", color: "var(--foreground)" }}
+      >
+        {body}
+      </div>
+    );
+  }
+
+  return (
+    <ArchiveNavShell studioLayout activeApp="archive">
+      {body}
+    </ArchiveNavShell>
   );
 }
