@@ -2319,7 +2319,6 @@ function DesignSystemBody({
                 iOS
               </a>
             </nav>
-            <ThemeToggle />
           </div>
         </div>
         <nav className="flex gap-1 overflow-x-auto pb-3" aria-label="Design system sections">

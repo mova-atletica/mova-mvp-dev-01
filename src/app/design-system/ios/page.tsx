@@ -4,7 +4,7 @@ import IOSDesignSystemClient, { type IOSSectionId } from "./IOSDesignSystemClien
 export const metadata: Metadata = {
   title: "iOS Design System — Mova Atlética",
   description:
-    "The iOS design system for Mova Atlética: motion signatures, components, data visualization, and haptics from the production iPhone app.",
+    "The iOS design system for Mova Atlética: motion signatures, components, charts, and the pages of the production iPhone app.",
   robots: { index: true, follow: true },
 };
 
@@ -20,17 +20,11 @@ function firstParam(raw: string | string[] | undefined): string | undefined {
 }
 
 function parseSection(raw: string | undefined): IOSSectionId | undefined {
-  if (
-    raw === "overview" ||
-    raw === "foundations" ||
-    raw === "components" ||
-    raw === "patterns" ||
-    raw === "dataviz"
-  ) {
+  if (raw === "overview" || raw === "foundations" || raw === "components" || raw === "patterns") {
     return raw;
   }
-  if (raw === "motion" || raw === "haptics") return "patterns";
-  if (raw === "data") return "dataviz";
+  if (raw === "motion" || raw === "data" || raw === "dataviz") return "components";
+  if (raw === "haptics") return "patterns";
   if (raw === "try") return "overview";
   return undefined;
 }

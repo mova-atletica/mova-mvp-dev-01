@@ -3,7 +3,6 @@
 import Link from "next/link";
 import { useEffect, useId, useMemo, useRef, useState, type CSSProperties, type PointerEvent, type ReactNode } from "react";
 import ArchiveNavShell from "@/components/archive/ArchiveNavShell";
-import ThemeToggle from "@/components/ThemeToggle";
 import { MOVA_APP_STORE_URL } from "@/lib/appStore";
 import {
   BRAND_COLOR_RATIONALE,
@@ -23,22 +22,21 @@ import {
 } from "./ios-motion";
 import "./ios-design-system.css";
 
-export type IOSSectionId = "overview" | "foundations" | "components" | "patterns" | "dataviz";
+export type IOSSectionId = "overview" | "foundations" | "components" | "patterns";
 
 const SECTIONS: { id: IOSSectionId; label: string }[] = [
   { id: "overview", label: "Overview" },
   { id: "foundations", label: "Foundations" },
   { id: "components", label: "Components" },
   { id: "patterns", label: "Patterns" },
-  { id: "dataviz", label: "Data viz" },
 ];
 
 function sectionFromHash(hash: string): IOSSectionId | undefined {
   const id = hash.replace(/^#/, "");
   if (id === "overview" || id === "try") return "overview";
-  if (id === "foundations" || id === "components") return id;
-  if (id === "motion" || id === "haptics" || id === "patterns") return "patterns";
-  if (id === "data" || id === "dataviz") return "dataviz";
+  if (id === "foundations") return "foundations";
+  if (id === "components" || id === "motion" || id === "data" || id === "dataviz") return "components";
+  if (id === "haptics" || id === "patterns") return "patterns";
   return undefined;
 }
 
@@ -835,6 +833,249 @@ const DIRECTIONS: { kind: SignatureKind | "progress"; title: string; body: strin
   },
 ];
 
+const ARCHIVE_CARDS = [
+  { src: "/design-system/ios-archive/dips.side.jpg", title: "Dips", creator: "Nico" },
+  { src: "/design-system/ios-archive/lsit.side.jpg", title: "L-sit", creator: "Nico" },
+  { src: "/design-system/ios-archive/hollow.side.jpg", title: "Hollow body", creator: "Nico" },
+  { src: "/design-system/ios-archive/pullup.back.jpg", title: "Pull-ups", creator: "Nico" },
+];
+
+const THUMB_LAYERS = [
+  ["Plate", "The graded video frame."],
+  ["Geometry", "Dashed reference lines and angle arcs, drawn behind the person."],
+  ["Angle cards", "Joint-angle charts, placed beside the body near the joint they describe."],
+  ["Person", "The separated figure, with its own warmer grade."],
+  ["Skeleton", "Joints and bones drawn on top, so the angles stay readable."],
+];
+
+function ArchiveCard({ src, title, creator }: { src: string; title: string; creator: string }) {
+  return (
+    <figure className="ios-archive-card">
+      <img src={src} alt="" />
+      <figcaption>
+        <strong>{title}</strong>
+        <span>{creator}</span>
+      </figcaption>
+    </figure>
+  );
+}
+
+function PagePhone({ label, children }: { label: string; children: ReactNode }) {
+  return (
+    <div className="ios-phone ios-phone-page" aria-label={label}>
+      <div className="ios-phone-island" />
+      <div className="ios-phone-status">
+        <span>9:41</span>
+        <span>●●●</span>
+      </div>
+      <div className="ios-page-screen">{children}</div>
+    </div>
+  );
+}
+
+function PagePreview({ title, body, children }: { title: string; body: string; children: ReactNode }) {
+  return (
+    <article className="ios-page-card">
+      {children}
+      <h3>{title}</h3>
+      <p>{body}</p>
+    </article>
+  );
+}
+
+function PageDock({ active }: { active: "home" | "account" }) {
+  return (
+    <div className="ios-dock ios-dock-static" aria-hidden>
+      <div className="ios-dock-tabs" data-tab={active}>
+        <div className="ios-dock-pill" />
+        <span className="ios-dock-tab" data-active={active === "home"}>
+          Home
+        </span>
+        <span className="ios-dock-tab" data-active={active === "account"}>
+          Account
+        </span>
+      </div>
+    </div>
+  );
+}
+
+function HomePagePreview() {
+  return (
+    <PagePhone label="Homepage">
+      <div className="ios-page-home">
+        <div>
+          <div className="ios-page-brand">Mova Atlética</div>
+          <div className="ios-page-sub">See your form. Understand your form.</div>
+        </div>
+        <div>
+          <div className="ios-page-label">Continue</div>
+          <ProgressCard exercise="pullups" title="Pull-up road" day="Day 12" completed={12} total={24} mode="reveal" />
+        </div>
+        <div>
+          <div className="ios-page-label">Programs</div>
+          <ProgramCard exercise="pushups" title="Push-up road" subtitle="Build pressing strength" mode="reveal" />
+        </div>
+        <div>
+          <div className="ios-page-label">Archive</div>
+          <div className="ios-page-archive">
+            {ARCHIVE_CARDS.slice(0, 2).map((card) => (
+              <div className="ios-page-archive-thumb" key={card.title}>
+                <img src={card.src} alt="" />
+                <span>{card.title}</span>
+              </div>
+            ))}
+          </div>
+        </div>
+      </div>
+      <PageDock active="home" />
+    </PagePhone>
+  );
+}
+
+function ExercisePagePreview() {
+  return (
+    <PagePhone label="Exercise detail page">
+      <div className="ios-page-exercise">
+        <img src="/design-system/ios-archive/dips.side.jpg" alt="" />
+        <div className="ios-page-exercise-lockup">
+          <strong>Dips</strong>
+          <span>Nico</span>
+          <div className="ios-page-exercise-actions">
+            <span>Details</span>
+            <span>Try it</span>
+          </div>
+        </div>
+      </div>
+    </PagePhone>
+  );
+}
+
+function ProgramPagePreview() {
+  return (
+    <PagePhone label="Program page">
+      <div className="ios-page-program">
+        <img className="ios-page-cover" src="/design-system/ios-archive/pullup.back.jpg" alt="" />
+        <div>
+          <div className="ios-page-brand">Calisthenics Power</div>
+          <div className="ios-page-sub">Nico · 4 moves · ~18 min</div>
+        </div>
+        <div className="ios-page-chips">
+          <span>Core · Pull · Push</span>
+          <span>Nico</span>
+        </div>
+        <div>
+          <div className="ios-page-label">Sequence · 1 of 4</div>
+          <div className="ios-page-list">
+            {["L-sit", "Hollow body", "Pull-ups", "Dips"].map((move, index) => (
+              <div key={move}>
+                <i data-done={index === 0} />
+                <span>{move}</span>
+              </div>
+            ))}
+          </div>
+        </div>
+      </div>
+    </PagePhone>
+  );
+}
+
+function RoadPagePreview() {
+  return (
+    <PagePhone label="Road page">
+      <div className="ios-page-road">
+        <div className="ios-sig-card ios-page-road-hero">
+          <SignatureField sport="pullups" />
+          <div className="ios-sig-art">
+            <Signature exercise="pullups" kind="combo" mode="still" replayKey={0} labels={false} weight={1.1} />
+          </div>
+        </div>
+        <div>
+          <div className="ios-page-brand">Road to 50 pull-ups</div>
+          <div className="ios-page-sub">Set your baseline, follow the plan, film reps to understand your form</div>
+        </div>
+        <div className="ios-page-surface">
+          <div className="ios-page-label">Baseline</div>
+          <div className="ios-page-metric">12 of 50</div>
+          <div className="ios-page-sub">4 of 24 days</div>
+        </div>
+        <div>
+          <div className="ios-page-label">This band</div>
+          <div className="ios-page-list">
+            {["Day 1", "Day 2", "Day 3", "Day 4"].map((day, index) => (
+              <div key={day}>
+                <i data-done={index < 2} />
+                <span>{day}</span>
+              </div>
+            ))}
+          </div>
+        </div>
+      </div>
+    </PagePhone>
+  );
+}
+
+function ActivityPagePreview() {
+  return (
+    <PagePhone label="Account activity">
+      <div className="ios-page-account">
+        <div>
+          <div className="ios-page-brand">Account</div>
+          <div className="ios-page-sub">Profile and movement insights over time.</div>
+        </div>
+        <div className="ios-page-tabs">
+          <span>DETAILS</span>
+          <span data-active="true">ACTIVITY</span>
+          <span>INSIGHTS</span>
+        </div>
+        <div className="ios-page-surface">
+          <div className="ios-page-sub">Sport</div>
+          <div className="ios-page-metric">All</div>
+        </div>
+        {ACTIVITIES.slice(0, 2).map((item) => (
+          <ActivityRow key={item.title} item={item} onLongPress={() => undefined} />
+        ))}
+      </div>
+      <PageDock active="account" />
+    </PagePhone>
+  );
+}
+
+function InsightsPagePreview() {
+  return (
+    <PagePhone label="Account insights">
+      <div className="ios-page-account">
+        <div>
+          <div className="ios-page-brand">Account</div>
+          <div className="ios-page-sub">Profile and movement insights over time.</div>
+        </div>
+        <div className="ios-page-tabs">
+          <span>DETAILS</span>
+          <span>ACTIVITY</span>
+          <span data-active="true">INSIGHTS</span>
+        </div>
+        <div className="ios-grid ios-grid-2">
+          <div className="ios-sig-card ios-stat" style={{ height: 108 }}>
+            <div className="ios-field" style={{ "--glow": "#cfc8b8", "--counter": "#6f6a60", opacity: 0.55 } as CSSProperties} />
+            <div className="ios-sig-content">
+              <div className="ios-label">Day streak</div>
+              <div className="ios-value">6</div>
+            </div>
+          </div>
+          <div className="ios-sig-card ios-stat" style={{ height: 108 }}>
+            <div className="ios-field" style={{ "--glow": "#9aa3ad", "--counter": "#4a5159", opacity: 0.55 } as CSSProperties} />
+            <div className="ios-sig-content">
+              <div className="ios-label">Total sessions</div>
+              <div className="ios-value">42</div>
+            </div>
+          </div>
+        </div>
+        <MovementFocus />
+      </div>
+      <PageDock active="account" />
+    </PagePhone>
+  );
+}
+
 export default function IOSDesignSystemClient({
   embed = false,
   initialSection,
@@ -961,7 +1202,6 @@ export default function IOSDesignSystemClient({
                 iOS
               </span>
             </nav>
-            <ThemeToggle />
           </div>
         </div>
         <nav className="flex gap-1 overflow-x-auto pb-3" aria-label="Design system sections">
@@ -1359,7 +1599,7 @@ export default function IOSDesignSystemClient({
           id="components"
           index="03"
           title="Components"
-          body="These are the production components from the iPhone app, rebuilt here so they can be explored in a browser. Tap a card to replay its reveal."
+          body="Production pieces from the iPhone app, rebuilt here so they can be explored in a browser. Tap a card to replay its reveal."
         >
           <div className="ios-panel-title">
             <h3>Program cards</h3>
@@ -1496,24 +1736,39 @@ export default function IOSDesignSystemClient({
               </div>
             </div>
           </div>
-        </Section>
-        ) : null}
 
-        {section === "patterns" ? (
-        <>
-        <Section
-          id="patterns"
-          title="Patterns"
-          body="Composed iOS motion and interaction patterns: the motion studies that shaped production signatures, and the haptic feedback that accompanies actions on iPhone."
-        >
-          <></>
-        </Section>
-        <Section
-          id="motion"
-          index="04"
-          title="Motion studies"
-          body="Before choosing production visuals, a debug-only Motion Lab in the iOS app compared several ways to represent an exercise with motion data. The same kinematics drive these recreations."
-        >
+          <div className="ios-panel-title" style={{ marginTop: 36 }}>
+            <h3>Content cards</h3>
+            <span>Archive · Home</span>
+          </div>
+          <div className="ios-archive-grid">
+            {ARCHIVE_CARDS.map((card) => (
+              <ArchiveCard key={card.title} {...card} />
+            ))}
+          </div>
+          <div className="ios-thumb-story">
+            <img src="/design-system/ios-archive/dips.side.jpg" alt="Dips archive thumbnail with geometry, skeleton, and joint-angle cards" />
+            <div>
+              <p className="ios-note" style={{ marginTop: 0 }}>
+                Archive thumbnails are stills from the Remotion reel compositor. The person is separated from the frame so the geometry can sit behind the body, and the skeleton stays on top.
+              </p>
+              <ol className="ios-thumb-layers">
+                {THUMB_LAYERS.map(([title, body]) => (
+                  <li key={title}>
+                    <strong>{title}.</strong> {body}
+                  </li>
+                ))}
+              </ol>
+            </div>
+          </div>
+
+          <div className="ios-panel-title" style={{ marginTop: 36 }}>
+            <h3>Motion studies</h3>
+            <span>Motion Lab</span>
+          </div>
+          <p className="ios-note" style={{ marginTop: 0, marginBottom: 16 }}>
+            Before choosing production visuals, a debug-only Motion Lab in the iOS app compared several ways to represent an exercise with motion data. The same kinematics drive these recreations.
+          </p>
           <div style={{ display: "flex", flexWrap: "wrap", gap: 10, justifyContent: "space-between", marginBottom: 18 }}>
             <div className="ios-segmented" role="group" aria-label="Exercise">
               {EXERCISES.map((item) => (
@@ -1591,17 +1846,14 @@ export default function IOSDesignSystemClient({
             ))}
           </div>
           {reduced ? <p className="ios-note">Reduce Motion is enabled on this device, so the signatures show their finished frames.</p> : null}
-        </Section>
-        </>
-        ) : null}
 
-        {section === "dataviz" ? (
-        <Section
-          id="data"
-          index="05"
-          title="Data visualization"
-          body="Charts use smooth curves, a soft glow, and the color of the exercise. Drag across a chart to scrub it; the readout takes the sport color."
-        >
+          <div className="ios-panel-title" style={{ marginTop: 36 }}>
+            <h3>Data visualization</h3>
+            <span>Account · Insights and results</span>
+          </div>
+          <p className="ios-note" style={{ marginTop: 0, marginBottom: 16 }}>
+            Charts use smooth curves, a soft glow, and the color of the exercise. Drag across a chart to scrub it; the readout takes the sport color.
+          </p>
           <div style={{ display: "flex", justifyContent: "space-between", gap: 12, flexWrap: "wrap", marginBottom: 16 }}>
             <div className="ios-segmented" role="group" aria-label="Sport">
               {EXERCISES.map((item) => (
@@ -1658,6 +1910,33 @@ export default function IOSDesignSystemClient({
         ) : null}
 
         {section === "patterns" ? (
+        <>
+        <Section
+          id="patterns"
+          title="Patterns"
+          body="The pages these components assemble into: home, exercise detail, program, road, account activity, and account insights."
+        >
+          <div className="ios-page-grid">
+            <PagePreview title="Homepage" body="Continue a road, open a program, and browse archive cards.">
+              <HomePagePreview />
+            </PagePreview>
+            <PagePreview title="Exercise detail" body="A full-bleed demo, with Details and Try it under the movement.">
+              <ExercisePagePreview />
+            </PagePreview>
+            <PagePreview title="Program" body="Cover, sequence, and progress through the moves.">
+              <ProgramPagePreview />
+            </PagePreview>
+            <PagePreview title="Road" body="Signature hero, baseline, and the days in the current band.">
+              <RoadPagePreview />
+            </PagePreview>
+            <PagePreview title="Account activity" body="Sport filter and the session list. Long-press opens the actions.">
+              <ActivityPagePreview />
+            </PagePreview>
+            <PagePreview title="Account insights" body="Streak, total sessions, and movement focus over time.">
+              <InsightsPagePreview />
+            </PagePreview>
+          </div>
+        </Section>
         <Section
           id="haptics"
           index="06"
@@ -1710,6 +1989,7 @@ export default function IOSDesignSystemClient({
           </div>
           <p className="ios-note">Switch tabs in the phone preview to trigger the light impact illustration. Long-press an activity row to see the medium impact.</p>
         </Section>
+        </>
         ) : null}
 
         </div>
