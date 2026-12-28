@@ -3,7 +3,7 @@
 import Link from "next/link";
 import { usePathname, useRouter } from "next/navigation";
 import * as Popover from "@radix-ui/react-popover";
-import { Clapperboard, ExternalLink, Home, Lock, MoreVertical, User } from "lucide-react";
+import { Clapperboard, ExternalLink, Home, Lock, MoreVertical, Palette, User } from "lucide-react";
 import { useTheme } from "../contexts/ThemeContext";
 import { useAccount } from "../contexts/MockAuthContext";
 import { EffectSelectedCheckIcon } from "../app/motion-explore/EffectSelectedCheckIcon";
@@ -175,6 +175,16 @@ export default function AppMegaMenu({
               <Lock className="ml-auto h-3 w-3 shrink-0 opacity-80" aria-hidden />
             </button>
           )}
+          <a
+            href="https://mova-parque.vercel.app/"
+            target="_blank"
+            rel="noopener noreferrer"
+            className={`mt-1 flex items-center gap-2 rounded-md px-2 py-1.5 font-normal text-xs ${menuTextClass} ${menuItemHoverClass}`}
+          >
+            <Palette size={12} />
+            <span>Mova Parque</span>
+            <ExternalLink className="ml-auto h-3 w-3 shrink-0 opacity-80" aria-hidden />
+          </a>
           <div className="my-2 h-px bg-[color:var(--mega-menu-border)]" />
           <div
             className={`px-2 py-1 text-[9px] font-normal uppercase tracking-wider ${menuTextMutedClass}`}
