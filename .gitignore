@@ -47,6 +47,7 @@ next-env.d.ts
 
 # Scan → Truth offline tooling
 scripts/scan-truth/.venv/
+scripts/scan-truth/vendor/bodyparts3d/
 .tmp/scan-truth/
 
 # DualStack / plank-duo local content pack (videos, mattes, poses — not committed)

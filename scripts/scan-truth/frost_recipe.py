@@ -89,6 +89,7 @@ def pack_paths(pack: Path) -> dict:
         "pack": pack,
         "hubs": pack / "_v7.3" / "hubs",
         "reg": pack / "_v7.4" / "reg",
+        "anatomy": pack / "_v7.5" / "anatomy",
         "mattes": {
             "side": root / ".tmp" / "scan-truth" / "mattes" / "side",
             "front": root / ".tmp" / "scan-truth" / "mattes" / "front",
@@ -109,6 +110,13 @@ def load_skeleton(paths: dict, angle: str, hub: int) -> Image.Image:
         # fall back to HF unregistered
         p = paths["pack"] / "_v7.3" / "hf" / f"skeleton-{angle}-f{hub:03d}.png"
     return Image.open(p).convert("RGB")
+
+
+def load_skeleton_anatomy(paths: dict, angle: str, hub: int) -> Image.Image:
+    p = paths["anatomy"] / f"skeleton-{angle}-f{hub:03d}.png"
+    if p.exists():
+        return Image.open(p).convert("RGB")
+    return load_skeleton(paths, angle, hub)
 
 
 def load_matte(paths: dict, angle: str, frame: int) -> Image.Image:
@@ -182,6 +190,9 @@ def build_behind(
     src = behind.get("source") or "clean"
     clean = load_clean(paths, angle, hub)
     w, h = clean.size
+    if src == "skeleton_anatomy":
+        sk = load_skeleton_anatomy(paths, angle, hub)
+        return sk.resize((w, h), Image.Resampling.LANCZOS)
     if src == "skeleton":
         sk = load_skeleton(paths, angle, hub)
         return sk.resize((w, h), Image.Resampling.LANCZOS)
@@ -300,7 +311,9 @@ def build_peek_source(
 ) -> Image.Image:
     peek = knobs.get("peek") or {}
     src = peek.get("source") or "clean"
-    if src == "skeleton":
+    if src == "skeleton_anatomy":
+        img = load_skeleton_anatomy(paths, angle, hub)
+    elif src == "skeleton":
         img = load_skeleton(paths, angle, hub)
     elif src == "ghost":
         # Web parity: clean "now" + lagged echoes only (no now-matte / streak)

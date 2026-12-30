@@ -47,7 +47,7 @@ export async function GET(req: NextRequest) {
   const sp = req.nextUrl.searchParams;
   const angle = sp.get("angle");
   const hub = Number(sp.get("hub") || "0");
-  const kind = sp.get("kind") || "clean"; // clean | skeleton | matte
+  const kind = sp.get("kind") || "clean"; // clean | skeleton | skeleton_anatomy | matte
   const frame = Number(sp.get("frame") || String(hub));
 
   if (angle !== "side" && angle !== "front") {
@@ -64,6 +64,13 @@ export async function GET(req: NextRequest) {
     file = path.join(pack, "_v7.3", "hubs", `clean-${angle}-f${hub.toString().padStart(3, "0")}.png`);
   } else if (kind === "skeleton") {
     file = path.join(pack, "_v7.4", "reg", `skeleton-${angle}-f${hub.toString().padStart(3, "0")}.png`);
+  } else if (kind === "skeleton_anatomy") {
+    file = path.join(
+      pack,
+      "_v7.5",
+      "anatomy",
+      `skeleton-${angle}-f${hub.toString().padStart(3, "0")}.png`
+    );
   } else if (kind === "matte") {
     const f = Math.max(0, Math.floor(frame));
     file = path.join(
@@ -75,7 +82,10 @@ export async function GET(req: NextRequest) {
       `${f.toString().padStart(6, "0")}.png`
     );
   } else {
-    return NextResponse.json({ error: "kind must be clean|skeleton|matte" }, { status: 400 });
+    return NextResponse.json(
+      { error: "kind must be clean|skeleton|skeleton_anatomy|matte" },
+      { status: 400 }
+    );
   }
 
   try {

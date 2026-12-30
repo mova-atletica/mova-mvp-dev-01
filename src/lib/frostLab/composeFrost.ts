@@ -307,6 +307,20 @@ function hasGhostSource(assets: FrostAssets): boolean {
   return assets.mattes.size > 0 || (assets.ghostFrames?.size ?? 0) > 0;
 }
 
+function skeletonPlateForSource(
+  assets: FrostAssets,
+  source: string
+): CanvasImageSource {
+  if (source === "skeleton_anatomy") {
+    return assets.skeletonAnatomy ?? assets.skeleton ?? assets.clean;
+  }
+  return assets.skeleton ?? assets.clean;
+}
+
+function isSkeletonSource(source: string): boolean {
+  return source === "skeleton" || source === "skeleton_anatomy";
+}
+
 /** Clean plate + lagged ghost mattes on top. */
 function buildGhostPlate(
   assets: FrostAssets,
@@ -487,6 +501,8 @@ export type FrostAssets = {
   clean: CanvasImageSource;
   /** Optional HF / style plate; falls back to clean when absent. */
   skeleton?: CanvasImageSource | null;
+  /** Local BodyParts3D plate fitted to pose; falls back to HF then clean. */
+  skeletonAnatomy?: CanvasImageSource | null;
   /** lag index → person matte (RGBA). Preferred for ghost when present. */
   mattes: Map<number, CanvasImageSource>;
   /**
@@ -621,8 +637,8 @@ export function composeFrostFrame(
   behind.height = h;
   const bctx = behind.getContext("2d")!;
 
-  if (knobs.behind.source === "skeleton") {
-    drawImageCover(bctx, assets.skeleton ?? assets.clean, w, h);
+  if (isSkeletonSource(knobs.behind.source)) {
+    drawImageCover(bctx, skeletonPlateForSource(assets, knobs.behind.source), w, h);
   } else if (knobs.behind.source === "ghost" && hasGhostSource(assets)) {
     bctx.drawImage(buildGhostPlate(assets, knobs.ghost, w, h), 0, 0);
   } else {
@@ -657,8 +673,8 @@ export function composeFrostFrame(
   peekCanvas.width = w;
   peekCanvas.height = h;
   const pctx = peekCanvas.getContext("2d")!;
-  if (knobs.peek.source === "skeleton") {
-    drawImageCover(pctx, assets.skeleton ?? assets.clean, w, h);
+  if (isSkeletonSource(knobs.peek.source)) {
+    drawImageCover(pctx, skeletonPlateForSource(assets, knobs.peek.source), w, h);
   } else if (knobs.peek.source === "ghost" && hasGhostSource(assets)) {
     // Clean "now" + tinted lagged echoes. Do NOT use buildGhostPlate here —
     // that recolors the whole window even when grade is none.

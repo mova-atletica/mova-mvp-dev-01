@@ -67,7 +67,7 @@ import {
 function assetUrl(
   angle: string,
   hub: number,
-  kind: "clean" | "skeleton" | "matte",
+  kind: "clean" | "skeleton" | "skeleton_anatomy" | "matte",
   frame?: number
 ) {
   const u = new URL("/api/partner/frost-lab/asset", window.location.origin);
@@ -551,9 +551,10 @@ function FrostLabInner() {
         const lags = deferredKnobs.ghost.lags.length
           ? deferredKnobs.ghost.lags
           : [0];
-        const [clean, skeleton, poseRes] = await Promise.all([
+        const [clean, skeleton, skeletonAnatomy, poseRes] = await Promise.all([
           loadImage(assetUrl(angle, hub, "clean")),
           loadImage(assetUrl(angle, hub, "skeleton")),
+          loadImage(assetUrl(angle, hub, "skeleton_anatomy")).catch(() => null),
           fetch(poseUrl(angle, hub)).then(async (r) => {
             if (!r.ok) return null;
             return r.json() as Promise<{ keypoints?: BeatPose["keypoints"] }>;
@@ -573,7 +574,7 @@ function FrostLabInner() {
         const keypoints = poseRes?.keypoints ?? [];
         const poseKey = `${angle}-${hub}`;
         posesCache.current.set(poseKey, { angle, hub, keypoints });
-        assetsRef.current = { clean, skeleton, mattes, keypoints };
+        assetsRef.current = { clean, skeleton, skeletonAnatomy, mattes, keypoints };
         setStatus("");
         setLoadingAssets(false);
         const canvas = canvasRef.current;
@@ -635,9 +636,10 @@ function FrostLabInner() {
     const hit = assetCache.current.get(key);
     if (hit?.keypoints?.length) return hit;
     const lags = k.ghost.lags.length ? k.ghost.lags : [0];
-    const [clean, skeleton, poseRes] = await Promise.all([
+    const [clean, skeleton, skeletonAnatomy, poseRes] = await Promise.all([
       loadImage(assetUrl(b.angle, b.hub, "clean")),
       loadImage(assetUrl(b.angle, b.hub, "skeleton")),
+      loadImage(assetUrl(b.angle, b.hub, "skeleton_anatomy")).catch(() => null),
       fetch(poseUrl(b.angle, b.hub)).then(async (r) => {
         if (!r.ok) return null;
         return r.json() as Promise<{ keypoints?: BeatPose["keypoints"] }>;
@@ -661,7 +663,13 @@ function FrostLabInner() {
       hub: b.hub,
       keypoints,
     });
-    const assets = { clean, skeleton, mattes, keypoints } satisfies FrostAssets;
+    const assets = {
+      clean,
+      skeleton,
+      skeletonAnatomy,
+      mattes,
+      keypoints,
+    } satisfies FrostAssets;
     assetCache.current.set(key, assets);
     return assets;
   }
@@ -1694,6 +1702,7 @@ function FrostLabInner() {
                 }
                 options={[
                   { value: "clean", label: "clean (model)" },
+                  { value: "skeleton_anatomy", label: "skeleton (anatomical)" },
                   { value: "skeleton", label: "skeleton (HF registered)" },
                   { value: "ghost", label: "ghost plate" },
                 ]}
@@ -1819,7 +1828,8 @@ function FrostLabInner() {
                 }
                 options={[
                   { value: "clean", label: "clean" },
-                  { value: "skeleton", label: "skeleton" },
+                  { value: "skeleton_anatomy", label: "skeleton (anatomical)" },
+                  { value: "skeleton", label: "skeleton (HF registered)" },
                   { value: "ghost", label: "color-split ghost" },
                 ]}
               />

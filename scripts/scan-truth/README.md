@@ -163,6 +163,25 @@ python frost_glass.py cutout \
   -o /tmp/frost-cutout.png
 ```
 
+### Anatomical skeleton plates (BodyParts3D)
+
+Local x-ray plates fitted to MediaPipe pose. This is one adult BodyParts3D
+skeleton registered to the tracked body, not a scan of the subject.
+
+Credit: BodyParts3D, © The Database Center for Life Science licensed under
+CC Attribution 4.0 International
+
+```bash
+python fetch_bodyparts3d_skeleton.py
+python bake_mp33_poses.py --hubs 10-260:10
+python render_anatomy_plates.py --hubs 10-260:10 \
+  --proof-dir ../../.tmp/scan-truth/anatomy-proof
+# → ~/Downloads/mova-scan-truth/_v7.5/anatomy/skeleton-{angle}-f{hub}.png
+```
+
+Frost lab `/partner/frost-lab` can peek **skeleton (anatomical)** or keep
+**skeleton (HF registered)** for comparison. HF plates in `_v7.4/reg` are unchanged.
+
 ### Register HF skeleton → source silhouette
 
 White-field / rembg masks → uniform scale + translate onto a white canvas so source-space overlays can sit on top:

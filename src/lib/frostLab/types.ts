@@ -1,6 +1,6 @@
 /** Frost-lab recipe — shared with scripts/scan-truth recipes/*.json */
 
-export type FrostSource = "clean" | "skeleton" | "ghost";
+export type FrostSource = "clean" | "skeleton" | "skeleton_anatomy" | "ghost";
 export type FrostGrade = "none" | "cyan_orange" | "warm" | "cool" | "invert";
 /** One open edge where sharp body/ghost may spill past the peek frame. */
 export type PeekBleedEdge = "left" | "right" | "top" | "bottom";
