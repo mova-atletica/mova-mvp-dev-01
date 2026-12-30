@@ -12,7 +12,7 @@ import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { smoothOpenMoveAngleSeries } from "../src/lib/angleSeriesSmoothing";
 import { buildHudAngleSeriesFromPoses } from "../src/lib/effects/stats";
-import { defaultOverlayControls } from "../reels/src/overlayControls";
+import { hydrateOverlayControls } from "../reels/src/overlayControls";
 import type { PlateGradeMode } from "../reels/src/helpers/plateGrade";
 import type {
   AngleSeries,
@@ -65,8 +65,28 @@ function loadEnvLocal() {
   }
 }
 
-function riversideOverlay(mode: PlateGradeMode) {
-  const base = defaultOverlayControls();
+/** CLI: --preset=pullup-hud  [--frames=300-360] [--out=name.mp4] */
+const ARGS = Object.fromEntries(
+  process.argv
+    .slice(2)
+    .filter((a) => a.startsWith("--"))
+    .map((a) => {
+      const [k, ...v] = a.slice(2).split("=");
+      return [k, v.join("=") || "true"];
+    })
+) as Record<string, string>;
+const PRESET = ARGS.preset ?? "grade-modes";
+
+function riversideOverlay(
+  mode: PlateGradeMode,
+  visualConfig: ResolvedSegment["visualConfig"]
+) {
+  // Seed from the account visualConfig (Riverside Pull-ups front — Standard):
+  // dotted skeleton + elbow angle chips keep their saved styling.
+  const base = hydrateOverlayControls(
+    PRESET === "pullup-hud" ? (visualConfig ?? null) : null,
+    null
+  );
   const layers = base.layers.map((layer) => {
     if (layer.id === "skeleton-overlay") {
       return { ...layer, enabled: true, depth: "front" as const };
@@ -107,9 +127,24 @@ function riversideOverlay(mode: PlateGradeMode) {
     layers,
     chartsDepth: "behind" as const,
     uiDeviceDepth: "front" as const,
-    plateBrightness: 1,
-    plateContrast: 1,
+    // pullup-hud: static grade fitted from mova-reel-reel-01 (10).mp4
+    // (background luma ~0.70x, offset -14 → brightness ~0.63, contrast ~1.11).
+    plateBrightness: PRESET === "pullup-hud" ? 0.63 : 1,
+    plateContrast: PRESET === "pullup-hud" ? 1.11 : 1,
     plateGradeMode: mode,
+    ...(PRESET === "pullup-hud"
+      ? {
+          repHud: {
+            enabled: true,
+            showCounter: true,
+            showPhase: true,
+            // Top-left pocket between IG header safe zone and R Elbow HUD.
+            x: 0.2,
+            y: 0.135,
+            scale: 0.75,
+          },
+        }
+      : {}),
   };
 }
 
@@ -196,7 +231,7 @@ function buildProps(
     overlayStartFrame: 24,
     overlayAnimDurationFrames: 35,
     segments: [segment],
-    overlayControls: riversideOverlay(mode),
+    overlayControls: riversideOverlay(mode, visualConfig),
   };
 }
 
@@ -305,6 +340,7 @@ function renderOne(
   outPath: string,
   publicDir: string
 ) {
+  const frameRange = ARGS.frames ? [`--frames=${ARGS.frames}`] : [];
   console.log(`Rendering → ${outPath}`);
   const result = spawnSync(
     "npx",
@@ -317,6 +353,7 @@ function renderOne(
       `--config=reels/remotion.config.ts`,
       `--props=${propsPath}`,
       `--public-dir=${publicDir}`,
+      ...frameRange,
       "--disable-web-security",
       "--timeout=300000",
       // Mediabunny plate seeks are heavy; parallel tabs amortize wall time.
@@ -485,10 +522,18 @@ async function main() {
   fs.mkdirSync(tmpDir, { recursive: true });
   const downloads = path.join(os.homedir(), "Downloads");
 
-  const jobs: { mode: PlateGradeMode; name: string }[] = [
-    { mode: "timedRamp", name: "mova-reel-riverside-grade-timed.mp4" },
-    { mode: "rightElbow", name: "mova-reel-riverside-grade-elbow.mp4" },
-  ];
+  const jobs: { mode: PlateGradeMode; name: string }[] =
+    PRESET === "pullup-hud"
+      ? [
+          {
+            mode: "static",
+            name: ARGS.out ?? "mova-reel-pullup-hud.mp4",
+          },
+        ]
+      : [
+          { mode: "timedRamp", name: "mova-reel-riverside-grade-timed.mp4" },
+          { mode: "rightElbow", name: "mova-reel-riverside-grade-elbow.mp4" },
+        ];
 
   // Remotion CLI symlinks publicDir into the ephemeral bundle — put plate
   // frames + mattes here (via dir symlinks) so Img/mask load same-origin via

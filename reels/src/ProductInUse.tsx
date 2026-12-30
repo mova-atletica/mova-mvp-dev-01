@@ -12,6 +12,7 @@ import {
   type OnVideoFrame,
 } from "remotion";
 import { AngleSeriesChart } from "./chart/AngleSeriesChart";
+import { RepPhaseHud } from "./hud/RepPhaseHud";
 import { buildGlassComposite, copyFrameToCanvas } from "./helpers/plateFrameCanvas";
 import { computeEntryAnim, computeChartEntryAnim } from "./helpers/entryAnim";
 import { useBlobMediaUrl } from "./helpers/useBlobMediaUrl";
@@ -325,6 +326,18 @@ function SegmentLayer({
     });
   };
 
+  const repHudNode =
+    overlayControls?.repHud?.enabled && segment.angles ? (
+      <RepPhaseHud
+        angles={segment.angles}
+        frameIntervalSec={segment.frameIntervalSec}
+        localFrame={localFrame}
+        durationInFrames={segment.durationInFrames}
+        controls={overlayControls.repHud}
+        opacity={overlayOpacity}
+      />
+    ) : null;
+
   const overlayProps = {
     poses: segment.poses!,
     localFrame,
@@ -369,6 +382,7 @@ function SegmentLayer({
         ) : null}
         {renderCharts("behind")}
         {renderCharts("front")}
+        {repHudNode}
       </AbsoluteFill>
     );
   }
@@ -410,6 +424,7 @@ function SegmentLayer({
         />
       ) : null}
       {renderCharts("front")}
+      {repHudNode}
       {uiDeviceDepth !== "behind" ? uiNode : null}
       {ctaNode}
     </AbsoluteFill>

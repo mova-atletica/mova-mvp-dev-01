@@ -26,6 +26,10 @@ import {
 import { createClient } from "../../../lib/supabase/client";
 import { useAccountActivityFeed } from "../../../lib/useAccountActivityFeed";
 import { ProductInUse } from "../../../../reels/src/ProductInUse";
+import {
+  DEFAULT_REP_HUD,
+  type RepHudControls,
+} from "../../../../reels/src/hud/RepPhaseHud";
 import { RECIPES, recipeToDefaultProps, type RecipeId } from "../../../../reels/src/defaults";
 import {
   defaultOverlayControls,
@@ -199,6 +203,13 @@ function ReelCompositorInner() {
 
   const patchOverlay = (patch: Partial<ReelOverlayControls>) => {
     setOverlayControls((c) => ({ ...c, ...patch }));
+  };
+
+  const patchRepHud = (patch: Partial<RepHudControls>) => {
+    setOverlayControls((c) => ({
+      ...c,
+      repHud: { ...(c.repHud ?? DEFAULT_REP_HUD), ...patch },
+    }));
   };
 
   const patchOverlayLayer = (
@@ -407,9 +418,10 @@ function ReelCompositorInner() {
         segments: resolved,
       };
       setInputProps(props);
-      setOverlayControls(
-        hydrateOverlayControls(resolved[0]?.visualConfig ?? null, null)
-      );
+      setOverlayControls((prev) => ({
+        ...hydrateOverlayControls(resolved[0]?.visualConfig ?? null, null),
+        repHud: prev.repHud,
+      }));
       // Refresh matte status if we already baked this activity
       const aid = drafts[0]?.activityId?.trim();
       if (aid) {
@@ -1119,6 +1131,62 @@ function ReelCompositorInner() {
                       ) : null}
                     </div>
                   ))}
+                </div>
+                <div className="rounded-lg border border-[color:var(--border-secondary)] p-3 space-y-2">
+                  <label className="flex items-center gap-2 text-sm font-medium">
+                    <input
+                      type="checkbox"
+                      checked={overlayControls.repHud?.enabled === true}
+                      onChange={(e) =>
+                        patchRepHud({ enabled: e.target.checked })
+                      }
+                    />
+                    Pull-up rep counter + phase label
+                  </label>
+                  {overlayControls.repHud?.enabled ? (
+                    <>
+                      <label className="flex items-center gap-2 text-sm">
+                        <input
+                          type="checkbox"
+                          checked={overlayControls.repHud.showCounter}
+                          onChange={(e) =>
+                            patchRepHud({ showCounter: e.target.checked })
+                          }
+                        />
+                        Rep counter
+                      </label>
+                      <label className="flex items-center gap-2 text-sm">
+                        <input
+                          type="checkbox"
+                          checked={overlayControls.repHud.showPhase}
+                          onChange={(e) =>
+                            patchRepHud({ showPhase: e.target.checked })
+                          }
+                        />
+                        Phase label (HANG / PULL / TOP / LOWER)
+                      </label>
+                      <SliderRow
+                        label={`HUD X · ${overlayControls.repHud.x.toFixed(2)}`}
+                        min={0.1}
+                        max={0.9}
+                        step={0.01}
+                        value={overlayControls.repHud.x}
+                        onChange={(x) => patchRepHud({ x })}
+                      />
+                      <SliderRow
+                        label={`HUD Y · ${overlayControls.repHud.y.toFixed(2)}`}
+                        min={0.03}
+                        max={0.8}
+                        step={0.01}
+                        value={overlayControls.repHud.y}
+                        onChange={(y) => patchRepHud({ y })}
+                      />
+                      <p className="text-xs text-[color:var(--muted-foreground)]">
+                        Counts from L/R elbow angles (same detector as the app).
+                        Needs an activity with angles.
+                      </p>
+                    </>
+                  ) : null}
                 </div>
                 <p className="text-xs text-[color:var(--muted-foreground)]">
                   Local overrides only — does not write activity visualConfig.

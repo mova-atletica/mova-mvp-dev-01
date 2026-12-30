@@ -1,0 +1,1265 @@
+{
+  "version": 1,
+  "name": "frost-lab-nico-viral",
+  "pack": "~/Downloads/mova-scan-truth",
+  "defaults": {
+    "surface": {
+      "blur": 8,
+      "grain": 25,
+      "desat": 0.92,
+      "mono": true
+    },
+    "peek": {
+      "bleedPx": 330,
+      "xFrac": 0.52,
+      "yFrac": 0.28,
+      "wFrac": 0.13,
+      "hFrac": 0.25,
+      "source": "clean",
+      "blur": 0,
+      "grain": 4,
+      "grade": "none",
+      "gradeStrength": 0,
+      "bleed": [
+        "top",
+        "right"
+      ]
+    },
+    "behind": {
+      "invert": true,
+      "color": false,
+      "source": "ghost"
+    },
+    "ghost": {
+      "lags": [
+        -18,
+        -12,
+        -6,
+        0
+      ],
+      "spreadPx": 0,
+      "tintStrength": 0,
+      "streak": true
+    },
+    "overlays": {
+      "behindGlass": {
+        "enabled": false,
+        "opacity": 0.95,
+        "skeleton": true,
+        "mobility": false,
+        "showBones": true,
+        "showJoints": true,
+        "boneColor": "#00ff9d",
+        "jointColor": "#00ff00",
+        "axisColor": "#ffffff",
+        "boneWeight": 2,
+        "jointSize": 4,
+        "boneLineStyle": "solid",
+        "selectedBones": [
+          "5-7",
+          "7-9",
+          "6-8",
+          "8-10",
+          "11-13",
+          "13-15",
+          "12-14",
+          "14-16",
+          "5-6",
+          "11-12",
+          "5-11",
+          "6-12"
+        ],
+        "selectedJoints": [
+          5,
+          6,
+          7,
+          8,
+          9,
+          10,
+          11,
+          12,
+          13,
+          14,
+          15,
+          16
+        ]
+      },
+      "peek": {
+        "enabled": true,
+        "opacity": 0.95,
+        "skeleton": true,
+        "mobility": false,
+        "showBones": true,
+        "showJoints": true,
+        "boneColor": "#00ff9d",
+        "jointColor": "#00ff00",
+        "axisColor": "#ffffff",
+        "boneWeight": 5,
+        "jointSize": 11,
+        "boneLineStyle": "dashed",
+        "selectedBones": [
+          "5-7",
+          "7-9",
+          "11-13",
+          "13-15",
+          "5-11"
+        ],
+        "selectedJoints": [
+          5,
+          7,
+          9,
+          11,
+          13,
+          15
+        ]
+      },
+      "overGlass": {
+        "enabled": false,
+        "opacity": 0.95,
+        "skeleton": true,
+        "mobility": false,
+        "showBones": true,
+        "showJoints": true,
+        "boneColor": "#00ff9d",
+        "jointColor": "#00ff00",
+        "axisColor": "#ffffff",
+        "boneWeight": 2,
+        "jointSize": 4,
+        "boneLineStyle": "solid",
+        "selectedBones": [
+          "5-7",
+          "7-9",
+          "6-8",
+          "8-10",
+          "11-13",
+          "13-15",
+          "12-14",
+          "14-16",
+          "5-6",
+          "11-12",
+          "5-11",
+          "6-12"
+        ],
+        "selectedJoints": [
+          5,
+          6,
+          7,
+          8,
+          9,
+          10,
+          11,
+          12,
+          13,
+          14,
+          15,
+          16
+        ]
+      }
+    },
+    "chrome": {
+      "border": 2,
+      "reticle": true,
+      "texts": [
+        {
+          "text": "who\nare\nyou",
+          "xFrac": 0.21,
+          "yFrac": 0.27,
+          "sizePx": 22,
+          "color": "#ffffff",
+          "typeface": "roboto"
+        }
+      ]
+    },
+    "invertFrame": false,
+    "hold_s": 0.4
+  },
+  "sequence": [
+    {
+      "angle": "side",
+      "hub": 40,
+      "behind": {
+        "invert": false,
+        "color": false,
+        "source": "skeleton"
+      },
+      "peek": {
+        "bleedPx": 260,
+        "xFrac": 0.52,
+        "yFrac": 0.28,
+        "wFrac": 0.13,
+        "hFrac": 0.25,
+        "source": "clean",
+        "blur": 0,
+        "grain": 4,
+        "grade": "none",
+        "gradeStrength": 0,
+        "bleed": [
+          "top",
+          "right",
+          "left"
+        ]
+      },
+      "chrome": {
+        "border": 2,
+        "reticle": true,
+        "texts": [
+          {
+            "text": "see your body\nbeneath the surface",
+            "xFrac": 0.18,
+            "yFrac": 0.45,
+            "sizePx": 22,
+            "color": "#000000",
+            "typeface": "roboto-mono"
+          }
+        ]
+      },
+      "invertFrame": false,
+      "overlays": {
+        "behindGlass": {
+          "enabled": false,
+          "opacity": 0.95,
+          "skeleton": true,
+          "mobility": false,
+          "showBones": true,
+          "showJoints": true,
+          "boneColor": "#00ff9d",
+          "jointColor": "#00ff00",
+          "axisColor": "#ffffff",
+          "boneWeight": 2,
+          "jointSize": 4,
+          "boneLineStyle": "solid",
+          "selectedBones": [
+            "5-7",
+            "7-9",
+            "6-8",
+            "8-10",
+            "11-13",
+            "13-15",
+            "12-14",
+            "14-16",
+            "5-6",
+            "11-12",
+            "5-11",
+            "6-12"
+          ],
+          "selectedJoints": [
+            5,
+            6,
+            7,
+            8,
+            9,
+            10,
+            11,
+            12,
+            13,
+            14,
+            15,
+            16
+          ]
+        },
+        "peek": {
+          "enabled": true,
+          "opacity": 0.95,
+          "skeleton": true,
+          "mobility": false,
+          "showBones": true,
+          "showJoints": true,
+          "boneColor": "#00ff9d",
+          "jointColor": "#00ff00",
+          "axisColor": "#ffffff",
+          "boneWeight": 5,
+          "jointSize": 11,
+          "boneLineStyle": "dashed",
+          "selectedBones": [
+            "5-7",
+            "7-9",
+            "11-13",
+            "13-15",
+            "5-11"
+          ],
+          "selectedJoints": [
+            5,
+            7,
+            9,
+            11,
+            13,
+            15
+          ]
+        },
+        "overGlass": {
+          "enabled": false,
+          "opacity": 1,
+          "skeleton": true,
+          "mobility": false,
+          "showBones": true,
+          "showJoints": true,
+          "boneColor": "#00ff9d",
+          "jointColor": "#00ff00",
+          "axisColor": "#ffffff",
+          "boneWeight": 5,
+          "jointSize": 11,
+          "boneLineStyle": "dashed",
+          "selectedBones": [
+            "5-7",
+            "7-9",
+            "11-13",
+            "13-15",
+            "5-11"
+          ],
+          "selectedJoints": [
+            5,
+            7,
+            9,
+            11,
+            13,
+            15
+          ]
+        }
+      }
+    },
+    {
+      "angle": "side",
+      "hub": 80,
+      "behind": {
+        "invert": true,
+        "color": false,
+        "source": "skeleton"
+      },
+      "peek": {
+        "source": "ghost",
+        "grade": "warm",
+        "gradeStrength": 0
+      },
+      "chrome": {
+        "border": 2,
+        "reticle": true,
+        "texts": [
+          {
+            "text": "see your body\nbeneath the surface",
+            "xFrac": 0.18,
+            "yFrac": 0.45,
+            "sizePx": 22,
+            "color": "#ffffff",
+            "typeface": "roboto-mono"
+          }
+        ]
+      },
+      "invertFrame": false
+    },
+    {
+      "angle": "side",
+      "hub": 120,
+      "behind": {
+        "invert": false,
+        "color": false,
+        "source": "skeleton"
+      },
+      "peek": {
+        "bleedPx": 330,
+        "xFrac": 0.52,
+        "yFrac": 0.28,
+        "wFrac": 0.13,
+        "hFrac": 0.25,
+        "source": "clean",
+        "blur": 0,
+        "grain": 4,
+        "grade": "none",
+        "gradeStrength": 1,
+        "bleed": [
+          "right",
+          "top"
+        ]
+      },
+      "chrome": {
+        "border": 2,
+        "reticle": true,
+        "texts": [
+          {
+            "text": "see your body\nbeneath the surface",
+            "xFrac": 0.18,
+            "yFrac": 0.45,
+            "sizePx": 22,
+            "color": "#000000",
+            "typeface": "roboto-mono"
+          }
+        ]
+      },
+      "invertFrame": false
+    },
+    {
+      "angle": "side",
+      "hub": 160,
+      "behind": {
+        "invert": true,
+        "color": false,
+        "source": "ghost"
+      },
+      "peek": {
+        "bleedPx": 330,
+        "xFrac": 0.52,
+        "yFrac": 0.28,
+        "wFrac": 0.13,
+        "hFrac": 0.25,
+        "source": "ghost",
+        "blur": 0,
+        "grain": 4,
+        "grade": "none",
+        "gradeStrength": 1,
+        "bleed": [
+          "right",
+          "top"
+        ]
+      },
+      "chrome": {
+        "border": 2,
+        "reticle": true,
+        "texts": [
+          {
+            "text": "see your body\nbeneath the surface",
+            "xFrac": 0.18,
+            "yFrac": 0.45,
+            "sizePx": 22,
+            "color": "#ffffff",
+            "typeface": "roboto-mono"
+          }
+        ]
+      },
+      "invertFrame": false,
+      "overlays": {
+        "behindGlass": {
+          "enabled": false,
+          "opacity": 0.95,
+          "skeleton": true,
+          "mobility": false,
+          "showBones": true,
+          "showJoints": true,
+          "boneColor": "#00ff9d",
+          "jointColor": "#00ff00",
+          "axisColor": "#ffffff",
+          "boneWeight": 2,
+          "jointSize": 4,
+          "boneLineStyle": "solid",
+          "selectedBones": [
+            "5-7",
+            "7-9",
+            "6-8",
+            "8-10",
+            "11-13",
+            "13-15",
+            "12-14",
+            "14-16",
+            "5-6",
+            "11-12",
+            "5-11",
+            "6-12"
+          ],
+          "selectedJoints": [
+            5,
+            6,
+            7,
+            8,
+            9,
+            10,
+            11,
+            12,
+            13,
+            14,
+            15,
+            16
+          ]
+        },
+        "peek": {
+          "enabled": true,
+          "opacity": 0.95,
+          "skeleton": true,
+          "mobility": false,
+          "showBones": true,
+          "showJoints": true,
+          "boneColor": "#00ff9d",
+          "jointColor": "#00ff00",
+          "axisColor": "#ffffff",
+          "boneWeight": 5,
+          "jointSize": 11,
+          "boneLineStyle": "dashed",
+          "selectedBones": [
+            "5-7",
+            "7-9",
+            "11-13",
+            "13-15",
+            "5-11"
+          ],
+          "selectedJoints": [
+            5,
+            7,
+            9,
+            11,
+            13,
+            15
+          ]
+        },
+        "overGlass": {
+          "enabled": true,
+          "opacity": 0.95,
+          "skeleton": true,
+          "mobility": false,
+          "showBones": true,
+          "showJoints": true,
+          "boneColor": "#00ff9d",
+          "jointColor": "#00ff00",
+          "axisColor": "#ffffff",
+          "boneWeight": 5,
+          "jointSize": 11,
+          "boneLineStyle": "dashed",
+          "selectedBones": [
+            "5-7",
+            "7-9",
+            "11-13",
+            "13-15",
+            "11-12",
+            "5-11"
+          ],
+          "selectedJoints": [
+            5,
+            7,
+            9,
+            11,
+            13,
+            15
+          ]
+        }
+      }
+    },
+    {
+      "angle": "front",
+      "hub": 80,
+      "behind": {
+        "source": "skeleton",
+        "invert": true,
+        "color": false
+      },
+      "peek": {
+        "bleedPx": 330,
+        "xFrac": 0.52,
+        "yFrac": 0.35,
+        "wFrac": 0.13,
+        "hFrac": 0.18,
+        "source": "clean",
+        "blur": 0,
+        "grain": 4,
+        "grade": "none",
+        "gradeStrength": 0,
+        "bleed": [
+          "right",
+          "top"
+        ]
+      },
+      "chrome": {
+        "border": 2,
+        "reticle": true,
+        "texts": [
+          {
+            "text": "see your body\nbeneath the surface",
+            "xFrac": 0.18,
+            "yFrac": 0.45,
+            "sizePx": 22,
+            "color": "#ffffff",
+            "typeface": "roboto-mono"
+          }
+        ]
+      },
+      "invertFrame": false,
+      "overlays": {
+        "behindGlass": {
+          "enabled": true,
+          "opacity": 1,
+          "skeleton": true,
+          "mobility": false,
+          "showBones": true,
+          "showJoints": true,
+          "boneColor": "#00e1ff",
+          "jointColor": "#00ff00",
+          "axisColor": "#ffffff",
+          "boneWeight": 5,
+          "jointSize": 11,
+          "boneLineStyle": "dashed",
+          "selectedBones": [
+            "5-7",
+            "7-9",
+            "6-8",
+            "8-10",
+            "11-13",
+            "13-15",
+            "12-14",
+            "14-16",
+            "5-6",
+            "11-12",
+            "5-11",
+            "6-12"
+          ],
+          "selectedJoints": [
+            5,
+            6,
+            7,
+            8,
+            9,
+            10,
+            11,
+            12,
+            13,
+            14,
+            15,
+            16
+          ]
+        },
+        "peek": {
+          "enabled": true,
+          "opacity": 1,
+          "skeleton": true,
+          "mobility": false,
+          "showBones": true,
+          "showJoints": true,
+          "boneColor": "#00d5ff",
+          "jointColor": "#00ff00",
+          "axisColor": "#ffffff",
+          "boneWeight": 5,
+          "jointSize": 11,
+          "boneLineStyle": "dashed",
+          "selectedBones": [
+            "5-7",
+            "7-9",
+            "11-13",
+            "13-15",
+            "5-11",
+            "6-8",
+            "8-10",
+            "12-14",
+            "14-16",
+            "5-6",
+            "11-12",
+            "6-12"
+          ],
+          "selectedJoints": [
+            5,
+            6,
+            7,
+            8,
+            9,
+            10,
+            11,
+            12,
+            13,
+            14,
+            15,
+            16
+          ]
+        },
+        "overGlass": {
+          "enabled": false,
+          "opacity": 0.95,
+          "skeleton": true,
+          "mobility": false,
+          "showBones": true,
+          "showJoints": true,
+          "boneColor": "#00ff9d",
+          "jointColor": "#00ff00",
+          "axisColor": "#ffffff",
+          "boneWeight": 2,
+          "jointSize": 4,
+          "boneLineStyle": "solid",
+          "selectedBones": [
+            "5-7",
+            "7-9",
+            "6-8",
+            "8-10",
+            "11-13",
+            "13-15",
+            "12-14",
+            "14-16",
+            "5-6",
+            "11-12",
+            "5-11",
+            "6-12"
+          ],
+          "selectedJoints": [
+            5,
+            6,
+            7,
+            8,
+            9,
+            10,
+            11,
+            12,
+            13,
+            14,
+            15,
+            16
+          ]
+        }
+      }
+    },
+    {
+      "angle": "front",
+      "hub": 120,
+      "behind": {
+        "invert": true,
+        "color": false,
+        "source": "clean"
+      },
+      "peek": {
+        "bleedPx": 330,
+        "xFrac": 0.52,
+        "yFrac": 0.35,
+        "wFrac": 0.13,
+        "hFrac": 0.18,
+        "source": "skeleton",
+        "blur": 0,
+        "grain": 4,
+        "grade": "invert",
+        "gradeStrength": 1,
+        "bleed": []
+      },
+      "chrome": {
+        "border": 2,
+        "reticle": true,
+        "texts": [
+          {
+            "text": "see your body\nbeneath the surface",
+            "xFrac": 0.18,
+            "yFrac": 0.45,
+            "sizePx": 22,
+            "color": "#ffffff",
+            "typeface": "roboto-mono"
+          }
+        ]
+      },
+      "invertFrame": false,
+      "overlays": {
+        "behindGlass": {
+          "enabled": true,
+          "opacity": 1,
+          "skeleton": true,
+          "mobility": false,
+          "showBones": true,
+          "showJoints": true,
+          "boneColor": "#00e1ff",
+          "jointColor": "#00ff00",
+          "axisColor": "#ffffff",
+          "boneWeight": 6,
+          "jointSize": 11,
+          "boneLineStyle": "dashed",
+          "selectedBones": [
+            "5-7",
+            "7-9",
+            "6-8",
+            "8-10",
+            "11-13",
+            "13-15",
+            "12-14",
+            "14-16",
+            "5-6",
+            "11-12",
+            "5-11",
+            "6-12"
+          ],
+          "selectedJoints": [
+            5,
+            6,
+            7,
+            8,
+            9,
+            10,
+            11,
+            12,
+            13,
+            14,
+            15,
+            16
+          ]
+        },
+        "peek": {
+          "enabled": false,
+          "opacity": 1,
+          "skeleton": true,
+          "mobility": false,
+          "showBones": true,
+          "showJoints": true,
+          "boneColor": "#00d5ff",
+          "jointColor": "#00ff00",
+          "axisColor": "#ffffff",
+          "boneWeight": 5,
+          "jointSize": 11,
+          "boneLineStyle": "dashed",
+          "selectedBones": [
+            "5-7",
+            "7-9",
+            "11-13",
+            "13-15",
+            "5-11",
+            "6-8",
+            "8-10",
+            "12-14",
+            "14-16",
+            "5-6",
+            "11-12",
+            "6-12"
+          ],
+          "selectedJoints": [
+            5,
+            6,
+            7,
+            8,
+            9,
+            10,
+            11,
+            12,
+            13,
+            14,
+            15,
+            16
+          ]
+        },
+        "overGlass": {
+          "enabled": false,
+          "opacity": 0.95,
+          "skeleton": true,
+          "mobility": false,
+          "showBones": true,
+          "showJoints": true,
+          "boneColor": "#00ff9d",
+          "jointColor": "#00ff00",
+          "axisColor": "#ffffff",
+          "boneWeight": 2,
+          "jointSize": 4,
+          "boneLineStyle": "solid",
+          "selectedBones": [
+            "5-7",
+            "7-9",
+            "6-8",
+            "8-10",
+            "11-13",
+            "13-15",
+            "12-14",
+            "14-16",
+            "5-6",
+            "11-12",
+            "5-11",
+            "6-12"
+          ],
+          "selectedJoints": [
+            5,
+            6,
+            7,
+            8,
+            9,
+            10,
+            11,
+            12,
+            13,
+            14,
+            15,
+            16
+          ]
+        }
+      },
+      "surface": {
+        "blur": 8,
+        "grain": 16,
+        "desat": 0.92,
+        "mono": true
+      }
+    },
+    {
+      "angle": "front",
+      "hub": 160,
+      "behind": {
+        "invert": false,
+        "color": true,
+        "source": "skeleton"
+      },
+      "peek": {
+        "bleedPx": 330,
+        "xFrac": 0.52,
+        "yFrac": 0.35,
+        "wFrac": 0.13,
+        "hFrac": 0.18,
+        "source": "ghost",
+        "blur": 0,
+        "grain": 4,
+        "grade": "invert",
+        "gradeStrength": 0,
+        "bleed": [
+          "right",
+          "top"
+        ]
+      },
+      "chrome": {
+        "border": 2,
+        "reticle": true,
+        "texts": [
+          {
+            "text": "see your body\nbeneath the surface",
+            "xFrac": 0.18,
+            "yFrac": 0.45,
+            "sizePx": 22,
+            "color": "#000000",
+            "typeface": "roboto-mono"
+          }
+        ]
+      },
+      "invertFrame": false,
+      "overlays": {
+        "behindGlass": {
+          "enabled": false,
+          "opacity": 1,
+          "skeleton": true,
+          "mobility": false,
+          "showBones": true,
+          "showJoints": true,
+          "boneColor": "#00e1ff",
+          "jointColor": "#00ff00",
+          "axisColor": "#ffffff",
+          "boneWeight": 5,
+          "jointSize": 11,
+          "boneLineStyle": "dashed",
+          "selectedBones": [
+            "5-7",
+            "7-9",
+            "6-8",
+            "8-10",
+            "11-13",
+            "13-15",
+            "12-14",
+            "14-16",
+            "5-6",
+            "11-12",
+            "5-11",
+            "6-12"
+          ],
+          "selectedJoints": [
+            5,
+            6,
+            7,
+            8,
+            9,
+            10,
+            11,
+            12,
+            13,
+            14,
+            15,
+            16
+          ]
+        },
+        "peek": {
+          "enabled": true,
+          "opacity": 1,
+          "skeleton": true,
+          "mobility": false,
+          "showBones": true,
+          "showJoints": true,
+          "boneColor": "#00d5ff",
+          "jointColor": "#00ff00",
+          "axisColor": "#ffffff",
+          "boneWeight": 5,
+          "jointSize": 11,
+          "boneLineStyle": "dashed",
+          "selectedBones": [
+            "5-7",
+            "7-9",
+            "11-13",
+            "13-15",
+            "5-11",
+            "6-8",
+            "8-10",
+            "12-14",
+            "14-16",
+            "5-6",
+            "11-12",
+            "6-12"
+          ],
+          "selectedJoints": [
+            5,
+            6,
+            7,
+            8,
+            9,
+            10,
+            11,
+            12,
+            13,
+            14,
+            15,
+            16
+          ]
+        },
+        "overGlass": {
+          "enabled": true,
+          "opacity": 0.95,
+          "skeleton": true,
+          "mobility": false,
+          "showBones": true,
+          "showJoints": true,
+          "boneColor": "#00d5ff",
+          "jointColor": "#00ff00",
+          "axisColor": "#ffffff",
+          "boneWeight": 5,
+          "jointSize": 11,
+          "boneLineStyle": "dashed",
+          "selectedBones": [
+            "5-7",
+            "7-9"
+          ],
+          "selectedJoints": [
+            5,
+            7,
+            9
+          ]
+        }
+      }
+    },
+    {
+      "angle": "front",
+      "hub": 200,
+      "behind": {
+        "invert": true,
+        "color": false,
+        "source": "ghost"
+      },
+      "peek": {
+        "bleedPx": 400,
+        "xFrac": 0.52,
+        "yFrac": 0.35,
+        "wFrac": 0.13,
+        "hFrac": 0.18,
+        "source": "ghost",
+        "blur": 0,
+        "grain": 4,
+        "grade": "invert",
+        "gradeStrength": 1,
+        "bleed": [
+          "top",
+          "right"
+        ]
+      },
+      "chrome": {
+        "border": 2,
+        "reticle": true,
+        "texts": [
+          {
+            "text": "see your body\nbeneath the surface",
+            "xFrac": 0.18,
+            "yFrac": 0.45,
+            "sizePx": 22,
+            "color": "#000000",
+            "typeface": "roboto-mono"
+          }
+        ]
+      },
+      "invertFrame": false,
+      "overlays": {
+        "behindGlass": {
+          "enabled": true,
+          "opacity": 1,
+          "skeleton": true,
+          "mobility": false,
+          "showBones": true,
+          "showJoints": true,
+          "boneColor": "#00e1ff",
+          "jointColor": "#00ff00",
+          "axisColor": "#ffffff",
+          "boneWeight": 5,
+          "jointSize": 11,
+          "boneLineStyle": "dashed",
+          "selectedBones": [
+            "5-7",
+            "7-9",
+            "6-8",
+            "8-10",
+            "11-13",
+            "13-15",
+            "12-14",
+            "14-16",
+            "5-6",
+            "11-12",
+            "5-11",
+            "6-12"
+          ],
+          "selectedJoints": [
+            5,
+            6,
+            7,
+            8,
+            9,
+            10,
+            11,
+            12,
+            13,
+            14,
+            15,
+            16
+          ]
+        },
+        "peek": {
+          "enabled": true,
+          "opacity": 1,
+          "skeleton": true,
+          "mobility": false,
+          "showBones": true,
+          "showJoints": true,
+          "boneColor": "#00d5ff",
+          "jointColor": "#00ff00",
+          "axisColor": "#ffffff",
+          "boneWeight": 5,
+          "jointSize": 11,
+          "boneLineStyle": "dashed",
+          "selectedBones": [
+            "5-7",
+            "7-9",
+            "11-13",
+            "13-15",
+            "5-11",
+            "6-8",
+            "8-10",
+            "12-14",
+            "14-16",
+            "5-6",
+            "11-12",
+            "6-12"
+          ],
+          "selectedJoints": [
+            5,
+            6,
+            7,
+            8,
+            9,
+            10,
+            11,
+            12,
+            13,
+            14,
+            15,
+            16
+          ]
+        },
+        "overGlass": {
+          "enabled": false,
+          "opacity": 0.95,
+          "skeleton": true,
+          "mobility": false,
+          "showBones": true,
+          "showJoints": true,
+          "boneColor": "#00ff9d",
+          "jointColor": "#00ff00",
+          "axisColor": "#ffffff",
+          "boneWeight": 2,
+          "jointSize": 4,
+          "boneLineStyle": "solid",
+          "selectedBones": [
+            "5-7",
+            "7-9",
+            "6-8",
+            "8-10",
+            "11-13",
+            "13-15",
+            "12-14",
+            "14-16",
+            "5-6",
+            "11-12",
+            "5-11",
+            "6-12"
+          ],
+          "selectedJoints": [
+            5,
+            6,
+            7,
+            8,
+            9,
+            10,
+            11,
+            12,
+            13,
+            14,
+            15,
+            16
+          ]
+        }
+      }
+    }
+  ],
+  "sound": {
+    "enabled": true,
+    "bpm": 96,
+    "syncHoldToBpm": true,
+    "snapVisualToKick": true,
+    "drums": {
+      "bars": 2,
+      "stepsPerBar": 4,
+      "stepsPerCut": 1,
+      "tracks": {
+        "kick": [
+          true,
+          false,
+          true,
+          false,
+          true,
+          false,
+          true,
+          false
+        ],
+        "snare": [
+          false,
+          true,
+          false,
+          true,
+          false,
+          true,
+          false,
+          true
+        ],
+        "hat": [
+          true,
+          true,
+          true,
+          true,
+          true,
+          true,
+          true,
+          true
+        ],
+        "perc": [
+          false,
+          false,
+          false,
+          true,
+          false,
+          false,
+          false,
+          true
+        ]
+      },
+      "gains": {
+        "kick": 0.9,
+        "snare": 0.7,
+        "hat": 0.35,
+        "perc": 0.5
+      },
+      "sampleNames": {}
+    },
+    "synth": {
+      "enabled": true,
+      "joint": "left_shoulder",
+      "keyRoot": 9,
+      "scale": "minor",
+      "octave": 3,
+      "gain": 0.18
+    },
+    "drone": {
+      "enabled": true,
+      "source": "hip_shoulder",
+      "keyRoot": 9,
+      "scale": "minor",
+      "gain": 0.08
+    },
+    "masterGain": 0.85
+  }
+}

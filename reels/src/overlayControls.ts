@@ -1,6 +1,7 @@
 /** Local remotion overlay overrides — hydrate from visualConfig, edit without saving. */
 
 import type { PlateGradeMode } from "./helpers/plateGrade";
+import { DEFAULT_REP_HUD, type RepHudControls } from "./hud/RepPhaseHud";
 import type { OverlayEffectConfig, VisualOverlayPreset } from "./types";
 
 export type OverlayDepth = "behind" | "front";
@@ -44,6 +45,8 @@ export type ReelOverlayControls = {
   bodyFilter?: string;
   /** Override static sliders with animated / angle-driven grade */
   plateGradeMode: PlateGradeMode;
+  /** Pull-up rep counter + phase chip */
+  repHud?: RepHudControls;
   matte: MatteBind | null;
   /** Snapshot-only: force finished traces/charts for PNG */
   snapshotFinishedTrace?: boolean;
@@ -130,6 +133,7 @@ export function hydrateOverlayControls(
     plateBrightness: 1,
     plateContrast: 1,
     plateGradeMode: "static",
+    repHud: { ...DEFAULT_REP_HUD },
     matte,
   };
 }

@@ -184,6 +184,15 @@ export type ProductOverlayControls = {
   /** CSS filter for the segmented person cutout (separate from the plate grade). */
   bodyFilter?: string;
   plateGradeMode?: "static" | "timedRamp" | "rightElbow";
+  /** Pull-up rep counter + phase chip (from elbow angles). */
+  repHud?: {
+    enabled: boolean;
+    showCounter: boolean;
+    showPhase: boolean;
+    x: number;
+    y: number;
+    scale?: number;
+  };
   /** Snapshot-only finished modes for PNG cover */
   snapshotFinishedTrace?: boolean;
   snapshotFinishedCharts?: boolean;
