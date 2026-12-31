@@ -27,12 +27,21 @@ import {
   mergeKnobs,
 } from "../../../lib/frostLab/defaults";
 import {
+  AnatomyReel,
+  anatomyFrameIndexAtTime,
+  fetchAnatomyBatchStatus,
+  fetchAnatomyFrameSkip,
+  startAnatomyBatch,
+  type AnatomyBatchProgress,
+} from "../../../lib/frostLab/activityAnatomyCache";
+import {
   fetchMatteBatchStatus,
   MatteReel,
   startMatteBatch,
   type MatteBatchProgress,
 } from "../../../lib/frostLab/activityMatteCache";
 import type {
+  AnatomyStyle,
   FrostGrade,
   FrostKnobs,
   FrostOverlayLayer,
@@ -41,6 +50,7 @@ import type {
   PeekBleedEdge,
 } from "../../../lib/frostLab/types";
 import {
+  ANATOMY_STYLES,
   FROST_TYPEFACES,
   FROST_H,
   FROST_W,
@@ -430,6 +440,10 @@ function FrostLabMovaInner() {
   );
   /** Decoded frames warm in RAM (sync scrub/play). */
   const [matteWarm, setMatteWarm] = useState({ warm: 0, available: 0 });
+  const [anatomyProgress, setAnatomyProgress] =
+    useState<AnatomyBatchProgress | null>(null);
+  const [anatomyWarm, setAnatomyWarm] = useState({ warm: 0, available: 0 });
+  const [anatomyFrameNote, setAnatomyFrameNote] = useState("");
 
   const videoRef = useRef<HTMLVideoElement>(null);
   const canvasRef = useRef<HTMLCanvasElement>(null);
@@ -439,6 +453,8 @@ function FrostLabMovaInner() {
   const rafRef = useRef<number | null>(null);
   const matteReelRef = useRef<MatteReel | null>(null);
   const matteWarmGenRef = useRef(0);
+  const anatomyReelRef = useRef<AnatomyReel | null>(null);
+  const anatomyWarmGenRef = useRef(0);
 
   const GHOST_HISTORY_MAX = 16;
   const matteFps =
@@ -447,6 +463,16 @@ function FrostLabMovaInner() {
     usePersonMattes &&
     (matteProgress?.status === "done" ||
       (matteProgress?.status === "running" && (matteProgress.done ?? 0) > 0));
+  const anatomySourceOn =
+    knobs.peek.source === "skeleton_anatomy" ||
+    knobs.behind.source === "skeleton_anatomy";
+  const anatomyStyle = (knobs.anatomyStyle || "xray") as AnatomyStyle;
+  const anatomyFps =
+    anatomyProgress?.fps && anatomyProgress.fps > 0 ? anatomyProgress.fps : 30;
+  const anatomyReady =
+    anatomySourceOn &&
+    (anatomyProgress?.status === "done" ||
+      (anatomyProgress?.status === "running" && (anatomyProgress.done ?? 0) > 0));
 
   const updateKnobs = (patch: Partial<FrostKnobs>) => {
     startTransition(() => {
@@ -469,6 +495,12 @@ function FrostLabMovaInner() {
     matteWarmGenRef.current += 1;
     setMatteProgress(null);
     setMatteWarm({ warm: 0, available: 0 });
+    anatomyReelRef.current?.dispose();
+    anatomyReelRef.current = null;
+    anatomyWarmGenRef.current += 1;
+    setAnatomyProgress(null);
+    setAnatomyWarm({ warm: 0, available: 0 });
+    setAnatomyFrameNote("");
     const supabase = createClient();
     void loadActivityHydration(supabase, activityId).then(({ data, error }) => {
       if (cancelled) return;
@@ -541,6 +573,70 @@ function FrostLabMovaInner() {
     };
   }, [usePersonMattes, activityId, hydration?.videoUrl]);
 
+  // Bake anatomical plates when peek/behind uses skeleton (anatomical)
+  useEffect(() => {
+    if (!anatomySourceOn) {
+      return;
+    }
+    if (!activityId) {
+      setAnatomyProgress({
+        status: "missing",
+        done: 0,
+        total: 0,
+        fps: 0,
+        error: "Pick an activity to bake anatomical plates",
+      });
+      return;
+    }
+    if (!hydration?.videoUrl) {
+      setAnatomyProgress({
+        status: "error",
+        done: 0,
+        total: 0,
+        fps: 0,
+        error: "Activity has no video — anatomical skeleton needs MediaPipe pose from frames",
+      });
+      return;
+    }
+    let cancelled = false;
+    let pollTimer: ReturnType<typeof setInterval> | null = null;
+
+    const tick = async () => {
+      const st = await fetchAnatomyBatchStatus(activityId);
+      if (cancelled) return;
+      setAnatomyProgress(st);
+      if (st.status === "done") {
+        if (pollTimer) clearInterval(pollTimer);
+        pollTimer = null;
+        return;
+      }
+      if (st.status === "running") return;
+      const started = await startAnatomyBatch({
+        activityId,
+        videoUrl: hydration.videoUrl!,
+      });
+      if (cancelled) return;
+      setAnatomyProgress(started);
+    };
+
+    void tick();
+    pollTimer = setInterval(() => {
+      void fetchAnatomyBatchStatus(activityId).then((st) => {
+        if (cancelled) return;
+        setAnatomyProgress(st);
+        if (st.status === "done" && pollTimer) {
+          clearInterval(pollTimer);
+          pollTimer = null;
+        }
+      });
+    }, 2000);
+
+    return () => {
+      cancelled = true;
+      if (pollTimer) clearInterval(pollTimer);
+    };
+  }, [anatomySourceOn, activityId, hydration?.videoUrl]);
+
   const paint = () => {
     const video = videoRef.current;
     const canvas = canvasRef.current;
@@ -568,9 +664,19 @@ function FrostLabMovaInner() {
             deferredKnobs.ghost.lags
           )
         : new Map();
+    const anatomyCount =
+      anatomyProgress?.total || anatomyReelRef.current?.frames.length || 0;
+    const paintAnatomy =
+      deferredKnobs.peek.source === "skeleton_anatomy" ||
+      deferredKnobs.behind.source === "skeleton_anatomy";
+    const skeletonAnatomy =
+      paintAnatomy && anatomyReelRef.current
+        ? anatomyReelRef.current.plateAtTime(t, anatomyFps, anatomyCount)
+        : null;
     const assets: FrostAssets = {
       clean: frame,
       skeleton: null,
+      skeletonAnatomy,
       mattes,
       ghostFrames,
       visualConfig: hydration?.visualConfig ?? null,
@@ -692,10 +798,166 @@ function FrostLabMovaInner() {
     matteProgress?.status,
   ]);
 
+  // Prefetch baked anatomy plates for the current style
+  useEffect(() => {
+    if (!anatomySourceOn) {
+      anatomyReelRef.current?.dispose();
+      anatomyReelRef.current = null;
+      setAnatomyWarm({ warm: 0, available: 0 });
+      paint();
+      return;
+    }
+    if (!activityId || !anatomyReady) return;
+    const available = anatomyProgress?.done ?? 0;
+    const total = anatomyProgress?.total ?? available;
+    if (available <= 0) return;
+
+    let reel = anatomyReelRef.current;
+    if (
+      !reel ||
+      reel.activityId !== activityId ||
+      reel.style !== anatomyStyle
+    ) {
+      reel?.dispose();
+      reel = new AnatomyReel(activityId, anatomyStyle, total);
+      anatomyReelRef.current = reel;
+    } else {
+      reel.ensureCapacity(total);
+    }
+
+    const gen = ++anatomyWarmGenRef.current;
+    const preferAround = Math.floor(Math.max(0, tSec) * anatomyFps + 1e-6);
+    let lastUi = 0;
+    void reel
+      .warmAvailable({
+        available,
+        total,
+        preferAround,
+        concurrency: 6,
+        bakeDone: anatomyProgress?.status === "done",
+        onProgress: (warm, avail) => {
+          if (gen !== anatomyWarmGenRef.current) return;
+          if (warm - lastUi >= 8 || warm >= avail) {
+            lastUi = warm;
+            setAnatomyWarm({ warm, available: avail });
+            paint();
+          }
+        },
+      })
+      .then(() => {
+        if (gen !== anatomyWarmGenRef.current) return;
+        setAnatomyWarm({
+          warm: reel!.warmCount,
+          available,
+        });
+        paint();
+      });
+
+    return () => {
+      /* gen bump cancels in-flight decode ownership; keep reel for scrub */
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [
+    anatomySourceOn,
+    activityId,
+    anatomyReady,
+    anatomyStyle,
+    anatomyProgress?.done,
+    anatomyProgress?.total,
+    anatomyProgress?.status,
+  ]);
+
+  useEffect(() => {
+    if (!anatomySourceOn || !anatomyReady || playing) return;
+    const reel = anatomyReelRef.current;
+    if (!reel || reel.activityId !== activityId || reel.style !== anatomyStyle)
+      return;
+    const available = anatomyProgress?.done ?? 0;
+    if (available <= 0) return;
+    const gen = anatomyWarmGenRef.current;
+    const preferAround = Math.floor(Math.max(0, tSec) * anatomyFps + 1e-6);
+    const timer = setTimeout(() => {
+      void reel
+        .warmAvailable({
+          available,
+          total: anatomyProgress?.total ?? available,
+          preferAround,
+          concurrency: 4,
+          bakeDone: anatomyProgress?.status === "done",
+          onProgress: (warm, avail) => {
+            if (gen !== anatomyWarmGenRef.current) return;
+            setAnatomyWarm({ warm, available: avail });
+          },
+        })
+        .then(() => {
+          if (gen !== anatomyWarmGenRef.current) return;
+          paint();
+        });
+    }, 120);
+    return () => clearTimeout(timer);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [tSec, playing, anatomyStyle]);
+
+  useEffect(() => {
+    if (!anatomySourceOn || !activityId) {
+      setAnatomyFrameNote("");
+      return;
+    }
+    if (!hydration?.videoUrl) {
+      setAnatomyFrameNote(
+        "Activity has no video — anatomical skeleton is not drawn"
+      );
+      return;
+    }
+    const reel = anatomyReelRef.current;
+    const total = anatomyProgress?.total ?? reel?.frames.length ?? 0;
+    const idx = anatomyFrameIndexAtTime(tSec, anatomyFps, total);
+    const plate = reel?.plateAtTime(tSec, anatomyFps, total) ?? null;
+    if (plate) {
+      setAnatomyFrameNote("");
+      return;
+    }
+    if (anatomyProgress?.status === "running" || anatomyProgress?.status === "idle") {
+      setAnatomyFrameNote("Anatomical plate not baked for this frame yet");
+      return;
+    }
+    if (anatomyProgress?.status !== "done") {
+      setAnatomyFrameNote("");
+      return;
+    }
+    let cancelled = false;
+    void fetchAnatomyFrameSkip(activityId, idx).then((skip) => {
+      if (cancelled) return;
+      if (skip.skipped) {
+        setAnatomyFrameNote(
+          skip.reason === "no pose"
+            ? "No pose on this frame — anatomical skeleton omitted"
+            : `No anatomical plate on this frame (${skip.reason || "skipped"})`
+        );
+      } else {
+        setAnatomyFrameNote("Anatomical plate missing for this frame");
+      }
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, [
+    anatomySourceOn,
+    activityId,
+    hydration?.videoUrl,
+    tSec,
+    anatomyFps,
+    anatomyProgress?.status,
+    anatomyProgress?.total,
+    anatomyWarm.warm,
+  ]);
+
   useEffect(() => {
     return () => {
       matteReelRef.current?.dispose();
       matteReelRef.current = null;
+      anatomyReelRef.current?.dispose();
+      anatomyReelRef.current = null;
     };
   }, []);
 
@@ -927,6 +1189,39 @@ function FrostLabMovaInner() {
                 : ""}
               {matteProgress?.error ? ` — ${matteProgress.error}` : ""}
             </p>
+            {anatomySourceOn && (
+              <p className="text-[10px] text-[color:var(--muted-foreground)]">
+                Anatomical skeleton uses MediaPipe image + world landmarks from
+                the activity video, then fits BodyParts3D. Saved 2D keypoints
+                are not used for the plate.
+                {anatomyProgress
+                  ? ` · bake ${anatomyProgress.status}${
+                      anatomyProgress.total
+                        ? ` ${anatomyProgress.done}/${anatomyProgress.total}`
+                        : ""
+                    }${
+                      anatomyProgress.posed != null
+                        ? ` · ${anatomyProgress.posed} posed`
+                        : ""
+                    }${
+                      anatomyProgress.skipped
+                        ? ` · ${anatomyProgress.skipped} skipped`
+                        : ""
+                    }`
+                  : ""}
+                {anatomyWarm.available > 0
+                  ? ` · reel ${anatomyWarm.warm}/${anatomyWarm.available}`
+                  : ""}
+                {anatomyProgress?.error ? ` — ${anatomyProgress.error}` : ""}
+                {anatomyFrameNote ? ` — ${anatomyFrameNote}` : ""}
+              </p>
+            )}
+            {!hydration?.videoUrl && hydration && (
+              <p className="text-[10px] text-amber-600">
+                Activity has no video — anatomical skeleton needs frames, so no
+                plate is drawn.
+              </p>
+            )}
           </section>
 
           <section className="space-y-2 rounded-lg border border-[color:var(--border-secondary)] p-3">
@@ -1020,18 +1315,36 @@ function FrostLabMovaInner() {
               <ExportPanelSelect
                 aria-label="Peek source"
                 value={knobs.peek.source}
-                onSelect={(v) =>
+                onSelect={(v) => {
+                  const source = v as FrostSource;
                   updateKnobs({
-                    peek: { ...knobs.peek, source: v as FrostSource },
-                  })
-                }
+                    peek: { ...knobs.peek, source },
+                    ...(source === "skeleton_anatomy"
+                      ? { anatomyStyle: "xray" }
+                      : {}),
+                  });
+                }}
                 options={[
                   { value: "clean", label: "clean (video frame)" },
                   { value: "ghost", label: "ghost (frame lag / trails)" },
+                  { value: "skeleton_anatomy", label: "skeleton (anatomical)" },
                   { value: "skeleton", label: "skeleton (needs HF plate)" },
                 ]}
               />
             </label>
+            {anatomySourceOn && (
+              <label className="block space-y-1 text-xs">
+                <span>Anatomical style</span>
+                <ExportPanelSelect
+                  aria-label="Anatomical skeleton style"
+                  value={knobs.anatomyStyle || "xray"}
+                  onSelect={(v) =>
+                    updateKnobs({ anatomyStyle: v as AnatomyStyle })
+                  }
+                  options={ANATOMY_STYLES}
+                />
+              </label>
+            )}
             <label className="block space-y-1 text-xs">
               <span>Grade</span>
               <ExportPanelSelect
@@ -1109,14 +1422,19 @@ function FrostLabMovaInner() {
               <ExportPanelSelect
                 aria-label="Behind source"
                 value={knobs.behind.source}
-                onSelect={(v) =>
+                onSelect={(v) => {
+                  const source = v as FrostSource;
                   updateKnobs({
-                    behind: { ...knobs.behind, source: v as FrostSource },
-                  })
-                }
+                    behind: { ...knobs.behind, source },
+                    ...(source === "skeleton_anatomy"
+                      ? { anatomyStyle: "xray" }
+                      : {}),
+                  });
+                }}
                 options={[
                   { value: "clean", label: "clean" },
                   { value: "ghost", label: "ghost (frame lag / trails)" },
+                  { value: "skeleton_anatomy", label: "skeleton (anatomical)" },
                   { value: "skeleton", label: "skeleton" },
                 ]}
               />

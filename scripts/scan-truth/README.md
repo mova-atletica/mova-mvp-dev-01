@@ -188,6 +188,24 @@ Frost lab `/partner/frost-lab` can peek **skeleton (anatomical)** or keep
 selected, choose **gray (fit proof)**, **x-ray**, **metallic**, or **bone**. HF plates in
 `_v7.4/reg` are unchanged.
 
+### Mova activity plates (`/partner/frost-lab-mova`)
+
+Saved activity poses are 2D keypoints. Anatomical plates need MediaPipe 33
+image + world landmarks from the activity video. The lab bakes those locally
+(same BodyParts3D fit and shaders as the Nico plates) into
+`.tmp/scan-truth/anatomy/activity-<id>/` and serves them as `skeletonAnatomy`.
+Frames with no detectable pose are skipped; no skeleton is invented.
+
+```bash
+python bake_activity_anatomy.py \
+  -i ../../.tmp/scan-truth/frost-lab-mova/videos/<activityId>.mp4 \
+  --out-dir ../../.tmp/scan-truth/anatomy/activity-<activityId> \
+  --styles gray,xray,metallic,bone
+```
+
+Credit: BodyParts3D, © The Database Center for Life Science licensed under
+CC Attribution 4.0 International
+
 ### Register HF skeleton → source silhouette
 
 White-field / rembg masks → uniform scale + translate onto a white canvas so source-space overlays can sit on top:
