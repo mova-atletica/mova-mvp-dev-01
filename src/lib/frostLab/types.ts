@@ -48,6 +48,11 @@ export function peekBleedActive(raw: unknown): boolean {
   return normalizePeekBleed(raw).length > 0;
 }
 
+/** Peek stays on unless a recipe or knob set explicitly turns it off. */
+export function peekIsOn(peek: { enabled?: boolean } | null | undefined): boolean {
+  return peek?.enabled !== false;
+}
+
 /** Roboto family only (weights + mono) — matches app next/font. */
 export type FrostTypeface =
   | "roboto-light"
@@ -136,6 +141,11 @@ export type FrostKnobs = {
     mono: boolean;
   };
   peek: {
+    /**
+     * When false, the peek window, bleed, frame, and in-peek overlay are not drawn.
+     * Missing means on, so older recipes keep the peek.
+     */
+    enabled?: boolean;
     xFrac: number;
     yFrac: number;
     wFrac: number;

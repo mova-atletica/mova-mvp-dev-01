@@ -14,6 +14,7 @@ import {
   frostTextCanvasFont,
   normalizePeekBleed,
   peekBleedActive,
+  peekIsOn,
 } from "./types";
 
 function clamp(n: number, a: number, b: number) {
@@ -687,116 +688,120 @@ export function composeFrostFrame(
   const frost = frostFrom(behind, frostSurface, w, h);
   ctx.drawImage(frost, 0, 0);
 
-  // --- peek source (full frame sharp; ghost trails only — keep current plate natural) ---
-  const peekCanvas = document.createElement("canvas");
-  peekCanvas.width = w;
-  peekCanvas.height = h;
-  const pctx = peekCanvas.getContext("2d")!;
-  if (isSkeletonSource(knobs.peek.source)) {
-    drawSkeletonPlate(pctx, assets, knobs, knobs.peek.source, w, h);
-  } else if (knobs.peek.source === "ghost" && hasGhostSource(assets)) {
-    // Clean "now" + tinted lagged echoes. Do NOT use buildGhostPlate here —
-    // that recolors the whole window even when grade is none.
-    drawImageCover(pctx, assets.clean, w, h);
-    paintGhostLayers(pctx, assets, knobs.ghost, w, h, {
-      includeNow: false,
-      includeStreak: false,
-    });
-  } else {
-    drawImageCover(pctx, assets.clean, w, h);
-  }
-  if (knobs.peek.blur > 0) {
-    pctx.filter = `blur(${knobs.peek.blur}px)`;
-    pctx.drawImage(peekCanvas, 0, 0);
-    pctx.filter = "none";
-  }
-  applyGrade(pctx, knobs.peek.grade, knobs.peek.gradeStrength, w, h);
-  addGrain(pctx, knobs.peek.grain, w, h);
+  // Peek off leaves the frosted glass. Source and geometry stay on the knobs
+  // so turning peek back on restores the previous window.
+  if (peekIsOn(knobs.peek)) {
+    // --- peek source (full frame sharp; ghost trails only — keep current plate natural) ---
+    const peekCanvas = document.createElement("canvas");
+    peekCanvas.width = w;
+    peekCanvas.height = h;
+    const pctx = peekCanvas.getContext("2d")!;
+    if (isSkeletonSource(knobs.peek.source)) {
+      drawSkeletonPlate(pctx, assets, knobs, knobs.peek.source, w, h);
+    } else if (knobs.peek.source === "ghost" && hasGhostSource(assets)) {
+      // Clean "now" + tinted lagged echoes. Do NOT use buildGhostPlate here —
+      // that recolors the whole window even when grade is none.
+      drawImageCover(pctx, assets.clean, w, h);
+      paintGhostLayers(pctx, assets, knobs.ghost, w, h, {
+        includeNow: false,
+        includeStreak: false,
+      });
+    } else {
+      drawImageCover(pctx, assets.clean, w, h);
+    }
+    if (knobs.peek.blur > 0) {
+      pctx.filter = `blur(${knobs.peek.blur}px)`;
+      pctx.drawImage(peekCanvas, 0, 0);
+      pctx.filter = "none";
+    }
+    applyGrade(pctx, knobs.peek.grade, knobs.peek.gradeStrength, w, h);
+    addGrain(pctx, knobs.peek.grain, w, h);
 
-  const ovPeek = knobs.overlays?.peek;
-  const peekOverlay = ovPeek?.enabled
-    ? overlayPlateForLayer(assets, ovPeek, w, h, peekCanvas)
-    : null;
+    const ovPeek = knobs.overlays?.peek;
+    const peekOverlay = ovPeek?.enabled
+      ? overlayPlateForLayer(assets, ovPeek, w, h, peekCanvas)
+      : null;
 
-  // Peek frame stays fixed. With a person matte, body spills past the open
-  // edge ON TOP of chrome (true pop-out). Without, rectangular spill stays under.
-  const { x0, y0, x1, y1 } = peekRect(w, h, knobs.peek);
-  const borderW = Math.max(1, knobs.chrome.border);
-  const bleedEdges = normalizePeekBleed(knobs.peek.bleed);
-  const bleedPx = knobs.peek.bleedPx ?? 0;
-  const matte0 = assets.mattes.get(0) ?? null;
-  const bleeding = peekBleedActive(bleedEdges) && (bleedPx > 0 || !!matte0);
+    // Peek frame stays fixed. With a person matte, body spills past the open
+    // edge ON TOP of chrome (true pop-out). Without, rectangular spill stays under.
+    const { x0, y0, x1, y1 } = peekRect(w, h, knobs.peek);
+    const borderW = Math.max(1, knobs.chrome.border);
+    const bleedEdges = normalizePeekBleed(knobs.peek.bleed);
+    const bleedPx = knobs.peek.bleedPx ?? 0;
+    const matte0 = assets.mattes.get(0) ?? null;
+    const bleeding = peekBleedActive(bleedEdges) && (bleedPx > 0 || !!matte0);
 
-  // 1) Sharp peek window
-  ctx.save();
-  ctx.beginPath();
-  ctx.rect(x0, y0, x1 - x0, y1 - y0);
-  ctx.clip();
-  ctx.drawImage(peekCanvas, 0, 0);
-  if (peekOverlay) ctx.drawImage(peekOverlay, 0, 0);
-  ctx.restore();
-
-  const spillPlate =
-    bleeding && matte0
-      ? knobs.peek.source === "ghost" && hasGhostSource(assets)
-        ? buildGhostSpill(assets, knobs.ghost, w, h, peekCanvas, matte0)
-        : maskedSharp(peekCanvas, matte0, w, h)
-      : bleeding
-        ? peekCanvas
-        : null;
-
-  // 2) No-matte spill UNDER chrome (rectangular plate must not cover the frame)
-  if (bleeding && spillPlate && !matte0) {
+    // 1) Sharp peek window
     ctx.save();
     ctx.beginPath();
-    addBleedExtensions(ctx, bleedEdges, x0, y0, x1, y1, bleedPx, w, h);
+    ctx.rect(x0, y0, x1 - x0, y1 - y0);
     ctx.clip();
-    ctx.drawImage(spillPlate, 0, 0);
+    ctx.drawImage(peekCanvas, 0, 0);
     if (peekOverlay) ctx.drawImage(peekOverlay, 0, 0);
     ctx.restore();
-  }
 
-  // 3) Chrome under the body — full box stroke on all sides
-  strokePeekFrame(ctx, x0, y0, x1, y1, borderW);
-  if (knobs.chrome.reticle) {
-    const cx = (x0 + x1) / 2;
-    const cy = (y0 + y1) / 2;
-    const arm = Math.max(8, (x1 - x0) / 18);
-    ctx.strokeStyle = "#fff";
-    ctx.lineWidth = borderW;
-    ctx.beginPath();
-    ctx.moveTo(cx - arm, cy);
-    ctx.lineTo(cx + arm, cy);
-    ctx.moveTo(cx, cy - arm);
-    ctx.lineTo(cx, cy + arm);
-    ctx.stroke();
-  }
+    const spillPlate =
+      bleeding && matte0
+        ? knobs.peek.source === "ghost" && hasGhostSource(assets)
+          ? buildGhostSpill(assets, knobs.ghost, w, h, peekCanvas, matte0)
+          : maskedSharp(peekCanvas, matte0, w, h)
+        : bleeding
+          ? peekCanvas
+          : null;
 
-  // 4) Matte body ON TOP of chrome — silhouette pops over the stroke.
-  //    Clip = peek (expanded by border) ∪ open-side bleed (peek-band only).
-  if (matte0) {
-    const bodyPlate =
-      spillPlate ??
-      (knobs.peek.source === "ghost" && hasGhostSource(assets)
-        ? buildGhostSpill(assets, knobs.ghost, w, h, peekCanvas, matte0)
-        : maskedSharp(peekCanvas, matte0, w, h));
-    ctx.save();
-    ctx.beginPath();
-    ctx.rect(
-      x0 - borderW,
-      y0 - borderW,
-      x1 - x0 + 2 * borderW,
-      y1 - y0 + 2 * borderW
-    );
-    if (bleeding) {
-      addBleedExtensions(ctx, bleedEdges, x0, y0, x1, y1, bleedPx, w, h, {
-        fullBody: true,
-        borderW,
-      });
+    // 2) No-matte spill UNDER chrome (rectangular plate must not cover the frame)
+    if (bleeding && spillPlate && !matte0) {
+      ctx.save();
+      ctx.beginPath();
+      addBleedExtensions(ctx, bleedEdges, x0, y0, x1, y1, bleedPx, w, h);
+      ctx.clip();
+      ctx.drawImage(spillPlate, 0, 0);
+      if (peekOverlay) ctx.drawImage(peekOverlay, 0, 0);
+      ctx.restore();
     }
-    ctx.clip();
-    drawMatteSpill(ctx, bodyPlate, peekOverlay, matte0, w, h);
-    ctx.restore();
+
+    // 3) Chrome under the body — full box stroke on all sides
+    strokePeekFrame(ctx, x0, y0, x1, y1, borderW);
+    if (knobs.chrome.reticle) {
+      const cx = (x0 + x1) / 2;
+      const cy = (y0 + y1) / 2;
+      const arm = Math.max(8, (x1 - x0) / 18);
+      ctx.strokeStyle = "#fff";
+      ctx.lineWidth = borderW;
+      ctx.beginPath();
+      ctx.moveTo(cx - arm, cy);
+      ctx.lineTo(cx + arm, cy);
+      ctx.moveTo(cx, cy - arm);
+      ctx.lineTo(cx, cy + arm);
+      ctx.stroke();
+    }
+
+    // 4) Matte body ON TOP of chrome — silhouette pops over the stroke.
+    //    Clip = peek (expanded by border) ∪ open-side bleed (peek-band only).
+    if (matte0) {
+      const bodyPlate =
+        spillPlate ??
+        (knobs.peek.source === "ghost" && hasGhostSource(assets)
+          ? buildGhostSpill(assets, knobs.ghost, w, h, peekCanvas, matte0)
+          : maskedSharp(peekCanvas, matte0, w, h));
+      ctx.save();
+      ctx.beginPath();
+      ctx.rect(
+        x0 - borderW,
+        y0 - borderW,
+        x1 - x0 + 2 * borderW,
+        y1 - y0 + 2 * borderW
+      );
+      if (bleeding) {
+        addBleedExtensions(ctx, bleedEdges, x0, y0, x1, y1, bleedPx, w, h, {
+          fullBody: true,
+          borderW,
+        });
+      }
+      ctx.clip();
+      drawMatteSpill(ctx, bodyPlate, peekOverlay, matte0, w, h);
+      ctx.restore();
+    }
   }
 
   // Mova overlays over glass (full frame, under chrome text)

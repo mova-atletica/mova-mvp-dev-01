@@ -16,6 +16,7 @@ import {
   type FrostAssets,
 } from "../../../lib/frostLab/composeFrost";
 import {
+  defaultFrostKnobs,
   defaultFrostText,
   defaultOverlayLayer,
   defaultSoundDesign,
@@ -820,7 +821,10 @@ function FrostLabInner() {
       if (!raw?.defaults || !Array.isArray(raw.sequence)) {
         throw new Error("Not a frost recipe (need defaults + sequence)");
       }
-      setRecipe(raw);
+      setRecipe({
+        ...raw,
+        defaults: mergeKnobs(defaultFrostKnobs(), raw.defaults),
+      });
       setBeatIndex(0);
       if (raw.sound) setSound(raw.sound);
       setEditScope("defaults");
@@ -1656,6 +1660,18 @@ function FrostLabInner() {
           {/* Peek */}
           <section className="space-y-2 rounded-lg border border-[color:var(--border-secondary)] p-3">
             <h2 className="text-sm font-medium">Peek hole ({editScope})</h2>
+            <label className="flex items-center gap-2 text-xs">
+              <input
+                type="checkbox"
+                checked={visual.peek.enabled !== false}
+                onChange={(e) =>
+                  updateVisual({
+                    peek: { ...visual.peek, enabled: e.target.checked },
+                  })
+                }
+              />
+              Peek on
+            </label>
             <Slider
               label="X"
               value={visual.peek.xFrac}

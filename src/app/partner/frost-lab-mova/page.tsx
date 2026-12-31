@@ -1017,6 +1017,36 @@ function FrostLabMovaInner() {
     a.click();
   };
 
+  const downloadKnobs = () => {
+    const blob = new Blob([JSON.stringify(knobs, null, 2)], {
+      type: "application/json",
+    });
+    const a = document.createElement("a");
+    a.href = URL.createObjectURL(blob);
+    a.download = `frost-mova-${activityId || "knobs"}.json`;
+    a.click();
+  };
+
+  const loadKnobsFile = async (file: File | null | undefined) => {
+    if (!file) return;
+    try {
+      const raw = JSON.parse(await file.text()) as
+        | FrostKnobs
+        | { defaults?: FrostKnobs };
+      const incoming =
+        raw && typeof raw === "object" && "defaults" in raw && raw.defaults
+          ? raw.defaults
+          : (raw as FrostKnobs);
+      if (!incoming?.peek || !incoming?.behind) {
+        throw new Error("Not a frost knob set (need peek + behind)");
+      }
+      setKnobs(mergeKnobs(activityFrostKnobs(), incoming));
+      setStatus(`Loaded ${file.name}`);
+    } catch (e) {
+      setStatus(e instanceof Error ? e.message : "Knob load failed");
+    }
+  };
+
   const overlays = knobs.overlays ?? {
     behindGlass: defaultOverlayLayer(),
     peek: defaultOverlayLayer(),
@@ -1078,6 +1108,25 @@ function FrostLabMovaInner() {
               >
                 Still PNG
               </button>
+              <button
+                type="button"
+                className="rounded-md border border-[color:var(--border-secondary)] px-4 py-1.5 text-sm"
+                onClick={downloadKnobs}
+              >
+                Knobs JSON
+              </button>
+              <label className="cursor-pointer rounded-md border border-[color:var(--border-secondary)] px-4 py-1.5 text-sm">
+                Load knobs
+                <input
+                  type="file"
+                  accept="application/json,.json"
+                  className="hidden"
+                  onChange={(e) => {
+                    void loadKnobsFile(e.target.files?.[0]);
+                    e.target.value = "";
+                  }}
+                />
+              </label>
               <a
                 className="rounded-md border border-[color:var(--border-secondary)] px-4 py-1.5 text-sm"
                 href="/partner/frost-lab"
@@ -1270,6 +1319,18 @@ function FrostLabMovaInner() {
 
           <section className="space-y-2 rounded-lg border border-[color:var(--border-secondary)] p-3">
             <h2 className="text-sm font-medium">Peek</h2>
+            <label className="flex items-center gap-2 text-xs">
+              <input
+                type="checkbox"
+                checked={knobs.peek.enabled !== false}
+                onChange={(e) =>
+                  updateKnobs({
+                    peek: { ...knobs.peek, enabled: e.target.checked },
+                  })
+                }
+              />
+              Peek on
+            </label>
             <Slider
               label="X"
               value={knobs.peek.xFrac}
@@ -1328,7 +1389,6 @@ function FrostLabMovaInner() {
                   { value: "clean", label: "clean (video frame)" },
                   { value: "ghost", label: "ghost (frame lag / trails)" },
                   { value: "skeleton_anatomy", label: "skeleton (anatomical)" },
-                  { value: "skeleton", label: "skeleton (needs HF plate)" },
                 ]}
               />
             </label>
@@ -1435,7 +1495,6 @@ function FrostLabMovaInner() {
                   { value: "clean", label: "clean" },
                   { value: "ghost", label: "ghost (frame lag / trails)" },
                   { value: "skeleton_anatomy", label: "skeleton (anatomical)" },
-                  { value: "skeleton", label: "skeleton" },
                 ]}
               />
             </label>

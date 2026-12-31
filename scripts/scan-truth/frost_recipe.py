@@ -39,6 +39,7 @@ def default_knobs() -> dict:
             "mono": True,
         },
         "peek": {
+            "enabled": True,
             "xFrac": 0.48,
             "yFrac": 0.10,
             "wFrac": 0.32,
@@ -459,11 +460,15 @@ def render_still(
         mono=False if keep_color else bool(surface.get("mono", True)),
     )
     peek = knobs.get("peek") or {}
-    peek_img = build_peek_source(paths, angle, hub, knobs, (w, h))
-    peek_ov = _maybe_overlay((w, h), keypoints, overlays.get("peek"))
-    if peek_ov is not None:
-        peek_img = Image.alpha_composite(peek_img.convert("RGBA"), peek_ov).convert("RGB")
+    peek_on = peek.get("enabled", True) is not False
+    peek_img = None
+    peek_ov = None
     rect = peek_rect(w, h, peek)
+    if peek_on:
+        peek_img = build_peek_source(paths, angle, hub, knobs, (w, h))
+        peek_ov = _maybe_overlay((w, h), keypoints, overlays.get("peek"))
+        if peek_ov is not None:
+            peek_img = Image.alpha_composite(peek_img.convert("RGBA"), peek_ov).convert("RGB")
     chrome = knobs.get("chrome") or {}
     texts = []
     for t in chrome.get("texts") or []:
@@ -478,41 +483,45 @@ def render_still(
             }
         )
 
-    # Web always has matte0 when available → body composited over peek∪chrome.
-    matte = None
-    try:
-        matte = load_matte(paths, angle, hub)
-    except FileNotFoundError:
-        pass
+    if not peek_on:
+        # Glass only: no peek window, bleed, frame, or in-peek overlay.
+        out = frost.convert("RGB")
+    else:
+        # Web always has matte0 when available → body composited over peek∪chrome.
+        matte = None
+        try:
+            matte = load_matte(paths, angle, hub)
+        except FileNotFoundError:
+            pass
 
-    spill_rgba = None
-    bleed = peek.get("bleed")  # list of edges, or legacy string
-    bleed_px = int(peek.get("bleedPx") or 0)
-    if str(peek.get("source") or "") == "ghost":
-        # Trails + peek plate masked by person (keeps double-exposure ghosts)
-        spill_rgba = _ghost_spill_rgba(
-            paths, angle, hub, knobs, (w, h), peek_img=peek_img
+        spill_rgba = None
+        bleed = peek.get("bleed")  # list of edges, or legacy string
+        bleed_px = int(peek.get("bleedPx") or 0)
+        if str(peek.get("source") or "") == "ghost":
+            # Trails + peek plate masked by person (keeps double-exposure ghosts)
+            spill_rgba = _ghost_spill_rgba(
+                paths, angle, hub, knobs, (w, h), peek_img=peek_img
+            )
+            if spill_rgba is not None and matte is None:
+                try:
+                    matte = load_matte(paths, angle, hub)
+                except FileNotFoundError:
+                    pass
+
+        out = glass_cutout(
+            peek_img,
+            frost=frost,
+            rect=rect,
+            border=int(chrome.get("border") or 2),
+            reticle=bool(chrome.get("reticle", True)),
+            texts=None,  # text after over-glass overlays
+            mono_frost=False,  # frost already prepared
+            blur=float(surface.get("blur") or 32),
+            bleed=bleed,
+            bleed_px=bleed_px,
+            matte=matte,
+            spill_rgba=spill_rgba,
         )
-        if spill_rgba is not None and matte is None:
-            try:
-                matte = load_matte(paths, angle, hub)
-            except FileNotFoundError:
-                pass
-
-    out = glass_cutout(
-        peek_img,
-        frost=frost,
-        rect=rect,
-        border=int(chrome.get("border") or 2),
-        reticle=bool(chrome.get("reticle", True)),
-        texts=None,  # text after over-glass overlays
-        mono_frost=False,  # frost already prepared
-        blur=float(surface.get("blur") or 32),
-        bleed=bleed,
-        bleed_px=bleed_px,
-        matte=matte,
-        spill_rgba=spill_rgba,
-    )
     over_ov = _maybe_overlay((w, h), keypoints, overlays.get("overGlass"))
     if over_ov is not None:
         out = Image.alpha_composite(out.convert("RGBA"), over_ov).convert("RGB")

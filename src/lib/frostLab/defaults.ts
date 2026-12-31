@@ -13,6 +13,7 @@ import {
   NICO_SKELETON_HUBS,
   normalizeAnatomyStyle,
   normalizePeekBleed,
+  peekIsOn,
   totalDrumSteps,
 } from "./types";
 
@@ -200,6 +201,7 @@ export function resizeDrumSteps(sound: SoundDesign, steps: number): SoundDesign 
 export const defaultFrostKnobs = (): FrostKnobs => ({
   surface: { blur: 34, grain: 14, desat: 0.92, mono: true },
   peek: {
+    enabled: true,
     xFrac: 0.48,
     yFrac: 0.1,
     wFrac: 0.3,
@@ -275,6 +277,9 @@ export function mergeKnobs(
     peek: {
       ...base.peek,
       ...over.peek,
+      enabled: peekIsOn({
+        enabled: over.peek?.enabled ?? base.peek.enabled,
+      }),
       bleedPx: over.peek?.bleedPx ?? base.peek.bleedPx ?? 180,
       bleed: normalizePeekBleed(over.peek?.bleed ?? base.peek.bleed),
     },
