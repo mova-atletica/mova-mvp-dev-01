@@ -66,9 +66,9 @@ export async function GET(req: NextRequest) {
     file = path.join(pack, "_v7.4", "reg", `skeleton-${angle}-f${hub.toString().padStart(3, "0")}.png`);
   } else if (kind === "skeleton_anatomy") {
     const style = sp.get("style") || "gray";
-    if (style !== "gray" && style !== "xray" && style !== "metallic") {
+    if (style !== "gray" && style !== "xray" && style !== "metallic" && style !== "bone") {
       return NextResponse.json(
-        { error: "style must be gray|xray|metallic" },
+        { error: "style must be gray|xray|metallic|bone" },
         { status: 400 }
       );
     }

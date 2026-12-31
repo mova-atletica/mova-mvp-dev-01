@@ -190,7 +190,7 @@ def main(argv: Optional[list[str]] = None) -> int:
     p.add_argument("--proof-dir", type=Path, default=None)
     p.add_argument(
         "--styles",
-        default="gray,xray,metallic",
+        default="gray,xray,metallic,bone",
         help="Comma-separated styles: gray, xray, metallic, bone",
     )
     p.add_argument("--skip-fetch-check", action="store_true")

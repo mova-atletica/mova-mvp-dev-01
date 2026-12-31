@@ -3,6 +3,7 @@
   "name": "frost-lab-nico-viral-matrix",
   "pack": "~/Downloads/mova-scan-truth",
   "defaults": {
+    "anatomyStyle": "xray",
     "surface": {
       "blur": 8,
       "grain": 25,
@@ -180,7 +181,7 @@
       "behind": {
         "invert": false,
         "color": false,
-        "source": "skeleton"
+        "source": "skeleton_anatomy"
       },
       "peek": {
         "bleedPx": 260,
@@ -324,7 +325,7 @@
       "behind": {
         "invert": true,
         "color": false,
-        "source": "skeleton"
+        "source": "skeleton_anatomy"
       },
       "peek": {
         "source": "ghost",
@@ -354,7 +355,7 @@
       "behind": {
         "invert": false,
         "color": false,
-        "source": "skeleton"
+        "source": "skeleton_anatomy"
       },
       "peek": {
         "bleedPx": 330,
@@ -537,7 +538,7 @@
       "angle": "front",
       "hub": 80,
       "behind": {
-        "source": "skeleton",
+        "source": "skeleton_anatomy",
         "invert": true,
         "color": false
       },
@@ -716,7 +717,7 @@
         "yFrac": 0.35,
         "wFrac": 0.13,
         "hFrac": 0.18,
-        "source": "skeleton",
+        "source": "skeleton_anatomy",
         "blur": 0,
         "grain": 4,
         "grade": "invert",
@@ -880,7 +881,7 @@
       "behind": {
         "invert": false,
         "color": true,
-        "source": "skeleton"
+        "source": "skeleton_anatomy"
       },
       "peek": {
         "bleedPx": 330,
@@ -1199,7 +1200,7 @@
       "behind": {
         "invert": false,
         "color": false,
-        "source": "skeleton"
+        "source": "skeleton_anatomy"
       },
       "peek": {
         "bleedPx": 260,
@@ -1343,7 +1344,7 @@
       "behind": {
         "invert": true,
         "color": false,
-        "source": "skeleton"
+        "source": "skeleton_anatomy"
       },
       "peek": {
         "source": "ghost",
@@ -1373,7 +1374,7 @@
       "behind": {
         "invert": false,
         "color": false,
-        "source": "skeleton"
+        "source": "skeleton_anatomy"
       },
       "peek": {
         "bleedPx": 330,
@@ -1556,7 +1557,7 @@
       "angle": "front",
       "hub": 80,
       "behind": {
-        "source": "skeleton",
+        "source": "skeleton_anatomy",
         "invert": true,
         "color": false
       },
@@ -1735,7 +1736,7 @@
         "yFrac": 0.35,
         "wFrac": 0.13,
         "hFrac": 0.18,
-        "source": "skeleton",
+        "source": "skeleton_anatomy",
         "blur": 0,
         "grain": 4,
         "grade": "invert",
@@ -1899,7 +1900,7 @@
       "behind": {
         "invert": false,
         "color": true,
-        "source": "skeleton"
+        "source": "skeleton_anatomy"
       },
       "peek": {
         "bleedPx": 330,
@@ -2218,7 +2219,7 @@
       "behind": {
         "invert": false,
         "color": false,
-        "source": "skeleton"
+        "source": "skeleton_anatomy"
       },
       "peek": {
         "bleedPx": 260,
@@ -2362,7 +2363,7 @@
       "behind": {
         "invert": true,
         "color": false,
-        "source": "skeleton"
+        "source": "skeleton_anatomy"
       },
       "peek": {
         "source": "ghost",
@@ -2392,7 +2393,7 @@
       "behind": {
         "invert": false,
         "color": false,
-        "source": "skeleton"
+        "source": "skeleton_anatomy"
       },
       "peek": {
         "bleedPx": 330,
@@ -2575,7 +2576,7 @@
       "angle": "front",
       "hub": 80,
       "behind": {
-        "source": "skeleton",
+        "source": "skeleton_anatomy",
         "invert": true,
         "color": false
       },
@@ -2754,7 +2755,7 @@
         "yFrac": 0.35,
         "wFrac": 0.13,
         "hFrac": 0.18,
-        "source": "skeleton",
+        "source": "skeleton_anatomy",
         "blur": 0,
         "grain": 4,
         "grade": "invert",
@@ -2918,7 +2919,7 @@
       "behind": {
         "invert": false,
         "color": true,
-        "source": "skeleton"
+        "source": "skeleton_anatomy"
       },
       "peek": {
         "bleedPx": 330,
@@ -3237,7 +3238,7 @@
       "behind": {
         "invert": false,
         "color": false,
-        "source": "skeleton"
+        "source": "skeleton_anatomy"
       },
       "peek": {
         "bleedPx": 260,
@@ -3381,7 +3382,7 @@
       "behind": {
         "invert": true,
         "color": false,
-        "source": "skeleton"
+        "source": "skeleton_anatomy"
       },
       "peek": {
         "source": "ghost",
@@ -3411,7 +3412,7 @@
       "behind": {
         "invert": false,
         "color": false,
-        "source": "skeleton"
+        "source": "skeleton_anatomy"
       },
       "peek": {
         "bleedPx": 330,
@@ -3594,7 +3595,7 @@
       "angle": "front",
       "hub": 80,
       "behind": {
-        "source": "skeleton",
+        "source": "skeleton_anatomy",
         "invert": true,
         "color": false
       },
@@ -3773,7 +3774,7 @@
         "yFrac": 0.35,
         "wFrac": 0.13,
         "hFrac": 0.18,
-        "source": "skeleton",
+        "source": "skeleton_anatomy",
         "blur": 0,
         "grain": 4,
         "grade": "invert",
@@ -3937,7 +3938,7 @@
       "behind": {
         "invert": false,
         "color": true,
-        "source": "skeleton"
+        "source": "skeleton_anatomy"
       },
       "peek": {
         "bleedPx": 330,
@@ -4256,7 +4257,7 @@
       "behind": {
         "invert": false,
         "color": false,
-        "source": "skeleton"
+        "source": "skeleton_anatomy"
       },
       "peek": {
         "bleedPx": 260,
@@ -4400,7 +4401,7 @@
       "behind": {
         "invert": true,
         "color": false,
-        "source": "skeleton"
+        "source": "skeleton_anatomy"
       },
       "peek": {
         "source": "ghost",
@@ -4430,7 +4431,7 @@
       "behind": {
         "invert": false,
         "color": false,
-        "source": "skeleton"
+        "source": "skeleton_anatomy"
       },
       "peek": {
         "bleedPx": 330,
@@ -4613,7 +4614,7 @@
       "angle": "front",
       "hub": 80,
       "behind": {
-        "source": "skeleton",
+        "source": "skeleton_anatomy",
         "invert": true,
         "color": false
       },
@@ -4792,7 +4793,7 @@
         "yFrac": 0.35,
         "wFrac": 0.13,
         "hFrac": 0.18,
-        "source": "skeleton",
+        "source": "skeleton_anatomy",
         "blur": 0,
         "grain": 4,
         "grade": "invert",
@@ -4956,7 +4957,7 @@
       "behind": {
         "invert": false,
         "color": true,
-        "source": "skeleton"
+        "source": "skeleton_anatomy"
       },
       "peek": {
         "bleedPx": 330,
@@ -5275,7 +5276,7 @@
       "behind": {
         "invert": false,
         "color": false,
-        "source": "skeleton"
+        "source": "skeleton_anatomy"
       },
       "peek": {
         "bleedPx": 260,
@@ -5419,7 +5420,7 @@
       "behind": {
         "invert": true,
         "color": false,
-        "source": "skeleton"
+        "source": "skeleton_anatomy"
       },
       "peek": {
         "source": "ghost",
@@ -5449,7 +5450,7 @@
       "behind": {
         "invert": false,
         "color": false,
-        "source": "skeleton"
+        "source": "skeleton_anatomy"
       },
       "peek": {
         "bleedPx": 330,
@@ -5632,7 +5633,7 @@
       "angle": "front",
       "hub": 80,
       "behind": {
-        "source": "skeleton",
+        "source": "skeleton_anatomy",
         "invert": true,
         "color": false
       },
@@ -5811,7 +5812,7 @@
         "yFrac": 0.35,
         "wFrac": 0.13,
         "hFrac": 0.18,
-        "source": "skeleton",
+        "source": "skeleton_anatomy",
         "blur": 0,
         "grain": 4,
         "grade": "invert",
@@ -5975,7 +5976,7 @@
       "behind": {
         "invert": false,
         "color": true,
-        "source": "skeleton"
+        "source": "skeleton_anatomy"
       },
       "peek": {
         "bleedPx": 330,

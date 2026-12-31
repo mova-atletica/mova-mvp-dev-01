@@ -15,7 +15,7 @@ from PIL import Image, ImageDraw, ImageFilter, ImageFont
 from frost_glass import color_split_ghost, frost_field, glass_cutout, tint_rgba
 from draw_overlays import draw_overlay_rgba
 
-SourceKind = str  # clean | skeleton | ghost
+SourceKind = str  # clean | skeleton | skeleton_anatomy | ghost
 
 
 def _deep_merge(base: dict, over: Optional[dict]) -> dict:
@@ -114,14 +114,14 @@ def load_skeleton(paths: dict, angle: str, hub: int) -> Image.Image:
 
 def anatomy_style(knobs: dict | None) -> str:
     raw = (knobs or {}).get("anatomyStyle") or "gray"
-    return raw if raw in ("gray", "xray", "metallic") else "gray"
+    return raw if raw in ("gray", "xray", "metallic", "bone") else "gray"
 
 
 def load_skeleton_anatomy(
     paths: dict, angle: str, hub: int, style: str = "gray"
 ) -> Image.Image:
     name = f"skeleton-{angle}-f{hub:03d}.png"
-    if style in ("xray", "metallic"):
+    if style in ("xray", "metallic", "bone"):
         p = paths["anatomy"] / style / name
     else:
         p = paths["anatomy"] / name
@@ -133,10 +133,10 @@ def load_skeleton_anatomy(
 def anatomy_plate(
     paths: dict, angle: str, hub: int, knobs: dict, clean: Image.Image
 ) -> Image.Image:
-    """Gray and metallic replace the plate. X-ray composites over the clean hub."""
+    """Gray and metallic replace the plate. X-ray and bone composite over the clean hub."""
     style = anatomy_style(knobs)
     sk = load_skeleton_anatomy(paths, angle, hub, style)
-    if style == "xray" and sk.mode == "RGBA":
+    if style in ("xray", "bone") and sk.mode == "RGBA":
         base = clean.convert("RGBA")
         plate = sk.resize(base.size, Image.Resampling.LANCZOS)
         return Image.alpha_composite(base, plate).convert("RGB")

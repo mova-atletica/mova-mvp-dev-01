@@ -3,13 +3,14 @@
   "name": "frost-02-skeleton-peek",
   "pack": "~/Downloads/mova-scan-truth",
   "defaults": {
+    "anatomyStyle": "xray",
     "surface": { "blur": 30, "grain": 16, "desat": 0.95, "mono": true },
     "peek": {
       "xFrac": 0.5,
       "yFrac": 0.08,
       "wFrac": 0.26,
       "hFrac": 0.45,
-      "source": "skeleton",
+      "source": "skeleton_anatomy",
       "blur": 0,
       "grain": 2,
       "grade": "none",
@@ -41,7 +42,7 @@
       "angle": "front",
       "hub": 140,
       "peek": { "source": "clean", "grade": "cyan_orange", "gradeStrength": 0.5 },
-      "behind": { "source": "skeleton" }
+      "behind": { "source": "skeleton_anatomy" }
     }
   ]
 }

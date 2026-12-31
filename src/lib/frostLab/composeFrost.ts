@@ -321,7 +321,7 @@ function isSkeletonSource(source: string): boolean {
   return source === "skeleton" || source === "skeleton_anatomy";
 }
 
-/** Draw a skeleton plate. X-ray anatomy keeps the clean photo underneath. */
+/** Draw a skeleton plate. X-ray and bone anatomy keep the clean photo underneath. */
 function drawSkeletonPlate(
   ctx: CanvasRenderingContext2D,
   assets: FrostAssets,
@@ -331,7 +331,10 @@ function drawSkeletonPlate(
   h: number
 ) {
   const plate = skeletonPlateForSource(assets, source);
-  if (source === "skeleton_anatomy" && knobs.anatomyStyle === "xray") {
+  if (
+    source === "skeleton_anatomy" &&
+    (knobs.anatomyStyle === "xray" || knobs.anatomyStyle === "bone")
+  ) {
     drawImageCover(ctx, assets.clean, w, h);
   }
   drawImageCover(ctx, plate, w, h);

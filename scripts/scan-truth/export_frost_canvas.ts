@@ -91,7 +91,7 @@ function hubSkeletonAnatomy(
 ) {
   const name = `skeleton-${angle}-f${String(hub).padStart(3, "0")}.png`;
   const anatomy =
-    style === "xray" || style === "metallic"
+    style === "xray" || style === "metallic" || style === "bone"
       ? path.join(pack, "_v7.5", "anatomy", style, name)
       : path.join(pack, "_v7.5", "anatomy", name);
   if (existsSync(anatomy)) return anatomy;

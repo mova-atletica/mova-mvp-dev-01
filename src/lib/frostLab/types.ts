@@ -1,17 +1,18 @@
 /** Frost-lab recipe — shared with scripts/scan-truth recipes/*.json */
 
 export type FrostSource = "clean" | "skeleton" | "skeleton_anatomy" | "ghost";
-/** Anatomical plate look. Gray is the fit proof; x-ray and metallic are display styles. */
-export type AnatomyStyle = "gray" | "xray" | "metallic";
+/** Anatomical plate look. Gray is the fit proof; x-ray, metallic, and bone are display styles. */
+export type AnatomyStyle = "gray" | "xray" | "metallic" | "bone";
 
 export const ANATOMY_STYLES: { value: AnatomyStyle; label: string }[] = [
   { value: "gray", label: "gray (fit proof)" },
   { value: "xray", label: "x-ray" },
   { value: "metallic", label: "metallic" },
+  { value: "bone", label: "bone" },
 ];
 
 export function normalizeAnatomyStyle(raw: unknown): AnatomyStyle {
-  if (raw === "xray" || raw === "metallic" || raw === "gray") return raw;
+  if (raw === "xray" || raw === "metallic" || raw === "bone" || raw === "gray") return raw;
   return "gray";
 }
 export type FrostGrade = "none" | "cyan_orange" | "warm" | "cool" | "invert";
