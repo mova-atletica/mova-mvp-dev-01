@@ -74,6 +74,13 @@ FOOT_KEYS = (
     "toe",
 )
 
+STYLES = ("gray", "xray", "metallic")
+STYLE_LABELS = {
+    "gray": "gray (fit proof)",
+    "xray": "x-ray",
+    "metallic": "metallic",
+}
+
 MP = {
     "nose": 0,
     "left_ear": 7,
@@ -298,10 +305,21 @@ def rest_joints_from_bones(by_name: dict[str, np.ndarray]) -> dict[str, np.ndarr
         thumb = need(f"distal phalanx of {side} thumb")
         joints[f"{side}_thumb"] = thumb.mean(axis=0)
 
-    frontal = need("frontal bone")
-    joints["nose"] = frontal[frontal[:, 1].argmin()]
-    joints["left_ear"] = need("left temporal bone").mean(axis=0)
-    joints["right_ear"] = need("right temporal bone").mean(axis=0)
+    nasal_parts = [
+        verts
+        for name, verts in by_name.items()
+        if "nasal bone" in name and "concha" not in name
+    ]
+    if not nasal_parts:
+        raise KeyError("Missing nasal bone meshes")
+    nasal = np.concatenate(nasal_parts, axis=0)
+    # Nasal tip, not the front of the frontal bone.
+    joints["nose"] = nasal[nasal[:, 1].argmin()]
+    left_temporal = need("left temporal bone")
+    right_temporal = need("right temporal bone")
+    # Outer ear points, not temporal centroids, so ear span matches the face.
+    joints["left_ear"] = left_temporal[left_temporal[:, 0].argmax()]
+    joints["right_ear"] = right_temporal[right_temporal[:, 0].argmin()]
     joints["neck"] = need("atlas").mean(axis=0)
     return joints
 
@@ -393,6 +411,65 @@ def _bone_transform(
     return (scale * (local @ rot.T)) + pose_a
 
 
+def _face_xyz(world: dict, name: str) -> np.ndarray:
+    return _xyz(world[name])
+
+
+def rest_head_metrics(asset: SkeletonAsset) -> dict[str, float]:
+    chunks = [bp_to_mp(mesh.verts_mm) for mesh in asset.meshes if mesh.group == "head"]
+    head = np.concatenate(chunks, axis=0)
+    return {
+        "width": float(head[:, 0].max() - head[:, 0].min()),
+        "height": float(head[:, 1].max() - head[:, 1].min()),
+        "depth": float(head[:, 2].max() - head[:, 2].min()),
+    }
+
+
+def fit_head_transform(
+    asset: SkeletonAsset, pose: dict
+) -> tuple[float, np.ndarray, np.ndarray, dict]:
+    """Orient the skull from face landmarks and size it from the face.
+
+    Width comes from ear-to-ear span. Height comes from the eye-to-mouth span.
+    The torso fit is not used for the skull.
+    """
+    world = pose["world"]
+    rest = asset.rest_joints
+    metrics = rest_head_metrics(asset)
+    pose_nose = _face_xyz(world, "nose")
+    pose_le = _face_xyz(world, "left_ear")
+    pose_re = _face_xyz(world, "right_ear")
+    shoulder_mid = 0.5 * (
+        _face_xyz(world, "left_shoulder") + _face_xyz(world, "right_shoulder")
+    )
+    pose_neck = 0.65 * shoulder_mid + 0.35 * pose_nose
+    rest_pts = np.stack(
+        [rest["nose"], rest["left_ear"], rest["right_ear"], rest["neck"]]
+    )
+    pose_pts = np.stack([pose_nose, pose_le, pose_re, pose_neck])
+    _umeyama_scale, rot, _trans = _similarity(rest_pts, pose_pts)
+
+    ear_span = float(np.linalg.norm(pose_le - pose_re))
+    eye = 0.5 * (_face_xyz(world, "left_eye") + _face_xyz(world, "right_eye"))
+    mouth = 0.5 * (_face_xyz(world, "mouth_left") + _face_xyz(world, "mouth_right"))
+    face = float(np.linalg.norm(eye - mouth))
+    width_scale = ear_span / max(metrics["width"], 1e-6)
+    # Eye-to-mouth is a stable fraction of head height on these pose tracks.
+    height_scale = (face * 3.15) / max(metrics["height"], 1e-6)
+    scale = float(np.sqrt(max(width_scale, 1e-6) * max(height_scale, 1e-6)))
+    rest_c = rest_pts[:3].mean(axis=0)
+    pose_c = pose_pts[:3].mean(axis=0)
+    trans = pose_c - scale * (rot @ rest_c)
+    info = {
+        "width_scale": width_scale,
+        "height_scale": height_scale,
+        "ear_span": ear_span,
+        "face_span": face,
+        "nose_world": _apply_similarity(rest["nose"].reshape(1, 3), scale, rot, trans)[0],
+    }
+    return scale, rot, trans, info
+
+
 def fit_skeleton(asset: SkeletonAsset, pose: dict) -> tuple[list[np.ndarray], dict]:
     world = pose["world"]
     rest = asset.rest_joints
@@ -418,10 +495,7 @@ def fit_skeleton(asset: SkeletonAsset, pose: dict) -> tuple[list[np.ndarray], di
     pose_torso = np.stack([pose_j[k] for k in torso_keys])
     t_scale, t_rot, t_trans = _similarity(rest_torso, pose_torso)
 
-    head_keys = ["nose", "left_ear", "right_ear", "neck"]
-    rest_head = np.stack([rest[k] for k in head_keys])
-    pose_head = np.stack([pose_j[k] for k in head_keys])
-    h_scale, h_rot, h_trans = _similarity(rest_head, pose_head)
+    h_scale, h_rot, h_trans, head_info = fit_head_transform(asset, pose)
 
     # Body forward hint: nose relative to neck, or −Z.
     rest_fwd = rest["nose"] - rest["neck"]
@@ -510,11 +584,111 @@ def fit_skeleton(asset: SkeletonAsset, pose: dict) -> tuple[list[np.ndarray], di
     meta = {
         "torso_scale": round(float(t_scale), 4),
         "head_scale": round(float(h_scale), 4),
+        "head_width_scale": round(float(head_info["width_scale"]), 4),
+        "head_height_scale": round(float(head_info["height_scale"]), 4),
+        "head_nose_world": [round(float(v), 6) for v in head_info["nose_world"]],
         "side": bool(pose["side"]),
         "notes": notes,
         "attribution": ATTRIBUTION,
     }
     return fitted, meta
+
+
+def _image_xy(landmark: dict) -> np.ndarray:
+    return np.array([landmark["px"], landmark["py"]], dtype=np.float64)
+
+
+def compute_head_snap(
+    asset: SkeletonAsset,
+    fitted: list[np.ndarray],
+    pose: dict,
+    coef: np.ndarray,
+    image_corr: Optional[np.ndarray],
+    nose_world: np.ndarray,
+) -> dict:
+    """Scale and place the projected skull from face landmarks.
+
+    Front width follows ear-to-ear span. Side height follows the eye-to-mouth
+    span. The skull is then seated inside the head implied by those landmarks.
+    """
+    pix_chunks = []
+    for mesh, verts in zip(asset.meshes, fitted):
+        if mesh.group != "head":
+            continue
+        pix = project_points(verts, coef)
+        if image_corr is not None:
+            pix = apply_image_correction(pix, image_corr)
+        pix_chunks.append(pix)
+    head_pix = np.concatenate(pix_chunks, axis=0)
+    src = np.array(
+        [
+            0.5 * (head_pix[:, 0].min() + head_pix[:, 0].max()),
+            0.5 * (head_pix[:, 1].min() + head_pix[:, 1].max()),
+        ],
+        dtype=np.float64,
+    )
+    cur_w = float(head_pix[:, 0].max() - head_pix[:, 0].min())
+    cur_h = float(head_pix[:, 1].max() - head_pix[:, 1].min())
+
+    image = pose["image"]
+    eye = 0.5 * (_image_xy(image["left_eye"]) + _image_xy(image["right_eye"]))
+    mouth = 0.5 * (_image_xy(image["mouth_left"]) + _image_xy(image["mouth_right"]))
+    face = float(np.linalg.norm(eye - mouth))
+    up = eye - mouth
+    up_len = float(np.linalg.norm(up))
+    up = up / up_len if up_len > 1e-6 else np.array([0.0, -1.0])
+    metrics = rest_head_metrics(asset)
+
+    if pose["side"]:
+        crown_y = float((eye + up * (face * 1.35))[1])
+        chin_y = float((mouth - up * (face * 0.70))[1])
+        target_h = abs(chin_y - crown_y)
+        target_w = target_h * (metrics["depth"] / max(metrics["height"], 1e-6))
+    else:
+        ear_span = float(
+            np.linalg.norm(_image_xy(image["left_ear"]) - _image_xy(image["right_ear"]))
+        )
+        # Ear span is narrower than the head; widen just enough for the temples.
+        target_w = ear_span * 1.42
+        crown_y = float((eye + up * (face * 1.45))[1])
+        chin_y = float((mouth - up * (face * 1.15))[1])
+        target_h = abs(chin_y - crown_y)
+
+    # Width and height come from different face measures, so the projected
+    # skull can meet the temples and the chin without a second uniform fit.
+    scale_x = target_w / max(cur_w, 1e-3)
+    scale_y = target_h / max(cur_h, 1e-3)
+    scale = float(np.sqrt(max(scale_x, 1e-6) * max(scale_y, 1e-6)))
+
+    nose_pix = project_points(np.asarray(nose_world, dtype=np.float64).reshape(1, 3), coef)
+    if image_corr is not None:
+        nose_pix = apply_image_correction(nose_pix, image_corr)
+    nose_pix = nose_pix[0]
+    nose_scaled = src + np.array([scale_x, scale_y]) * (nose_pix - src)
+
+    dst_y = 0.5 * (crown_y + chin_y)
+    if pose["side"]:
+        # Keep the nasal bones inside the profile instead of past the nose tip.
+        dst_x = float(src[0] + (_image_xy(image["nose"])[0] - nose_scaled[0]) + 6.0)
+    else:
+        ear_mid = 0.5 * (_image_xy(image["left_ear"]) + _image_xy(image["right_ear"]))
+        dst_x = float(ear_mid[0])
+
+    return {
+        "scale": scale,
+        "scale_xy": np.array([scale_x, scale_y], dtype=np.float64),
+        "src": src,
+        "dst": np.array([dst_x, dst_y], dtype=np.float64),
+        "target_w": float(target_w),
+        "target_h": float(target_h),
+    }
+
+
+def apply_head_snap(pix: np.ndarray, snap: dict) -> np.ndarray:
+    scale_xy = snap.get("scale_xy")
+    if scale_xy is None:
+        scale_xy = np.array([snap["scale"], snap["scale"]], dtype=np.float64)
+    return snap["dst"] + scale_xy * (pix - snap["src"])
 
 
 CAMERA_JOINTS = [
@@ -591,45 +765,93 @@ def project_points(verts: np.ndarray, coef: np.ndarray) -> np.ndarray:
 
 
 _CTX = None
-_PROG = None
+_PROGS: dict[str, object] = {}
 _FBO_CACHE: dict[tuple[int, int], object] = {}
 
+_VERT = """
+    #version 410
+    in vec3 in_pos;
+    in vec3 in_nrm;
+    uniform vec3 u_light;
+    out float v_lit;
+    out float v_facing;
+    out float v_ndotl;
+    out vec3 v_nrm;
+    void main() {
+        gl_Position = vec4(in_pos, 1.0);
+        vec3 n = normalize(in_nrm);
+        v_ndotl = max(dot(n, normalize(u_light)), 0.0);
+        v_facing = abs(n.z);
+        v_lit = 0.18 + 0.42 * v_ndotl + 0.40 * v_facing;
+        v_nrm = n;
+    }
+"""
 
-def _gl():
-    global _CTX, _PROG
-    if _CTX is not None:
-        return _CTX, _PROG
+_FRAG = {
+    "gray": """
+        #version 410
+        in float v_lit;
+        out vec4 frag;
+        void main() {
+            float g = clamp(v_lit, 0.0, 1.0);
+            // Light field, dark bone. Facing surfaces stay readable; rims go darker.
+            float tone = 28.0 + 118.0 * g;
+            frag = vec4(vec3(tone / 255.0), 1.0);
+        }
+    """,
+    "xray": """
+        #version 410
+        in float v_facing;
+        in float v_ndotl;
+        out vec4 frag;
+        void main() {
+            // Translucent bone: darker center, bright cool rim.
+            float rim = pow(clamp(1.0 - v_facing, 0.0, 1.0), 1.25);
+            float interior = 0.28 + 0.34 * v_ndotl;
+            vec3 cool = vec3(0.70, 0.84, 0.94);
+            vec3 glow = vec3(0.96, 0.99, 1.0);
+            vec3 col = mix(cool * interior, glow, clamp(rim * 1.15, 0.0, 1.0));
+            float alpha = clamp(0.28 + 0.62 * rim + 0.08 * v_ndotl, 0.22, 0.94);
+            frag = vec4(col, alpha);
+        }
+    """,
+    "metallic": """
+        #version 410
+        in float v_facing;
+        in float v_ndotl;
+        in vec3 v_nrm;
+        uniform vec3 u_light;
+        out vec4 frag;
+        void main() {
+            vec3 n = normalize(v_nrm);
+            vec3 light = normalize(u_light);
+            vec3 view = vec3(0.0, 0.0, -1.0);
+            vec3 half_v = normalize(light + view);
+            float spec = pow(max(dot(n, half_v), 0.0), 64.0);
+            float recess = pow(clamp(1.0 - v_facing, 0.0, 1.0), 1.2);
+            float shade = 0.10 + 0.55 * v_ndotl + 0.18 * v_facing;
+            shade *= 1.0 - 0.62 * recess;
+            vec3 metal = vec3(0.72, 0.74, 0.78) * shade;
+            metal += vec3(1.0, 0.98, 0.94) * spec * 1.15;
+            frag = vec4(clamp(metal, 0.0, 1.0), 1.0);
+        }
+    """,
+}
+
+
+def _gl(style: str = "gray"):
+    global _CTX
+    if style not in STYLES:
+        raise ValueError(f"style must be one of {STYLES}")
     import moderngl
 
-    ctx = moderngl.create_standalone_context()
-    prog = ctx.program(
-        vertex_shader="""
-            #version 410
-            in vec3 in_pos;
-            in vec3 in_nrm;
-            uniform vec3 u_light;
-            out float v_lit;
-            void main() {
-                gl_Position = vec4(in_pos, 1.0);
-                float ndotl = max(dot(normalize(in_nrm), normalize(u_light)), 0.0);
-                float facing = abs(normalize(in_nrm).z);
-                v_lit = 0.18 + 0.42 * ndotl + 0.40 * facing;
-            }
-        """,
-        fragment_shader="""
-            #version 410
-            in float v_lit;
-            out vec4 frag;
-            void main() {
-                float g = clamp(v_lit, 0.0, 1.0);
-                // Light field, dark bone. Facing surfaces stay readable; rims go darker.
-                float tone = 28.0 + 118.0 * g;
-                frag = vec4(vec3(tone / 255.0), 1.0);
-            }
-        """,
-    )
-    _CTX, _PROG = ctx, prog
-    return ctx, prog
+    if _CTX is None:
+        _CTX = moderngl.create_standalone_context()
+    prog = _PROGS.get(style)
+    if prog is None:
+        prog = _CTX.program(vertex_shader=_VERT, fragment_shader=_FRAG[style])
+        _PROGS[style] = prog
+    return _CTX, prog
 
 
 def _face_normals(verts: np.ndarray, faces: np.ndarray) -> np.ndarray:
@@ -653,15 +875,28 @@ def render_plate(
     height: int,
     field_rgb: tuple[int, int, int] = (245, 245, 245),
     image_corr: Optional[np.ndarray] = None,
+    style: str = "gray",
+    head_snap: Optional[dict] = None,
 ) -> Image.Image:
-    ctx, prog = _gl()
+    if style not in STYLES:
+        raise ValueError(f"style must be one of {STYLES}")
+    ctx, prog = _gl(style)
     key = (width, height)
     fbo = _FBO_CACHE.get(key)
     if fbo is None:
         fbo = ctx.simple_framebuffer((width, height), components=4)
         _FBO_CACHE[key] = fbo
     fbo.use()
-    ctx.clear(field_rgb[0] / 255.0, field_rgb[1] / 255.0, field_rgb[2] / 255.0, 1.0)
+    if style == "xray":
+        ctx.clear(0.0, 0.0, 0.0, 0.0)
+        ctx.enable(ctx.BLEND)
+        ctx.blend_func = ctx.SRC_ALPHA, ctx.ONE_MINUS_SRC_ALPHA
+    elif style == "metallic":
+        ctx.clear(16 / 255.0, 16 / 255.0, 18 / 255.0, 1.0)
+        ctx.disable(ctx.BLEND)
+    else:
+        ctx.clear(field_rgb[0] / 255.0, field_rgb[1] / 255.0, field_rgb[2] / 255.0, 1.0)
+        ctx.disable(ctx.BLEND)
     ctx.enable(ctx.DEPTH_TEST)
     # MediaPipe world: camera looks toward +Z, so light from the camera.
     prog["u_light"].value = (0.15, -0.25, -0.96)
@@ -675,6 +910,8 @@ def render_plate(
         pix = project_points(verts, coef)
         if image_corr is not None:
             pix = apply_image_correction(pix, image_corr)
+        if head_snap is not None and mesh.group == "head":
+            pix = apply_head_snap(pix, head_snap)
         ndc = np.empty((len(verts), 3), dtype=np.float32)
         ndc[:, 0] = (pix[:, 0] / width) * 2.0 - 1.0
         ndc[:, 1] = 1.0 - (pix[:, 1] / height) * 2.0
@@ -698,17 +935,38 @@ def render_plate(
         vbo_n.release()
         ibo.release()
 
+    if style == "xray":
+        raw = fbo.read(components=4, alignment=1)
+        img = Image.frombytes("RGBA", (width, height), raw).transpose(
+            Image.Transpose.FLIP_TOP_BOTTOM
+        )
+        ctx.disable(ctx.BLEND)
+        return img
     raw = fbo.read(components=3, alignment=1)
     img = Image.frombytes("RGB", (width, height), raw).transpose(Image.Transpose.FLIP_TOP_BOTTOM)
     return img
 
 
-def overlay_on_clean(clean: Image.Image, plate: Image.Image, alpha: float = 0.55) -> Image.Image:
+def overlay_on_clean(
+    clean: Image.Image,
+    plate: Image.Image,
+    alpha: float = 0.55,
+    style: str = "gray",
+) -> Image.Image:
     base = clean.convert("RGB").resize(plate.size, Image.Resampling.LANCZOS)
+    if style == "xray":
+        plate_rgba = plate.convert("RGBA").resize(base.size, Image.Resampling.LANCZOS)
+        canvas = base.convert("RGBA")
+        # Photo stays visible through the translucent bone.
+        return Image.alpha_composite(canvas, plate_rgba).convert("RGB")
     arr_b = np.asarray(base).astype(np.float32)
     arr_p = np.asarray(plate.convert("RGB")).astype(np.float32)
-    # Treat near-white plate pixels as transparent.
     lum = arr_p.mean(axis=2, keepdims=True)
-    mask = np.clip((230.0 - lum) / 40.0, 0.0, 1.0) * alpha
+    if style == "metallic":
+        # Dark field is the transparent ground; metal bone stays opaque.
+        mask = np.clip((lum - 28.0) / 24.0, 0.0, 1.0) * min(alpha + 0.25, 1.0)
+    else:
+        # Treat near-white plate pixels as transparent.
+        mask = np.clip((230.0 - lum) / 40.0, 0.0, 1.0) * alpha
     out = arr_b * (1.0 - mask) + arr_p * mask
     return Image.fromarray(np.clip(out, 0, 255).astype(np.uint8))

@@ -65,12 +65,18 @@ export async function GET(req: NextRequest) {
   } else if (kind === "skeleton") {
     file = path.join(pack, "_v7.4", "reg", `skeleton-${angle}-f${hub.toString().padStart(3, "0")}.png`);
   } else if (kind === "skeleton_anatomy") {
-    file = path.join(
-      pack,
-      "_v7.5",
-      "anatomy",
-      `skeleton-${angle}-f${hub.toString().padStart(3, "0")}.png`
-    );
+    const style = sp.get("style") || "gray";
+    if (style !== "gray" && style !== "xray" && style !== "metallic") {
+      return NextResponse.json(
+        { error: "style must be gray|xray|metallic" },
+        { status: 400 }
+      );
+    }
+    const name = `skeleton-${angle}-f${hub.toString().padStart(3, "0")}.png`;
+    file =
+      style === "gray"
+        ? path.join(pack, "_v7.5", "anatomy", name)
+        : path.join(pack, "_v7.5", "anatomy", style, name);
   } else if (kind === "matte") {
     const f = Math.max(0, Math.floor(frame));
     file = path.join(

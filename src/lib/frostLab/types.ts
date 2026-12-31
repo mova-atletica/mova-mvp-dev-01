@@ -1,6 +1,19 @@
 /** Frost-lab recipe — shared with scripts/scan-truth recipes/*.json */
 
 export type FrostSource = "clean" | "skeleton" | "skeleton_anatomy" | "ghost";
+/** Anatomical plate look. Gray is the fit proof; x-ray and metallic are display styles. */
+export type AnatomyStyle = "gray" | "xray" | "metallic";
+
+export const ANATOMY_STYLES: { value: AnatomyStyle; label: string }[] = [
+  { value: "gray", label: "gray (fit proof)" },
+  { value: "xray", label: "x-ray" },
+  { value: "metallic", label: "metallic" },
+];
+
+export function normalizeAnatomyStyle(raw: unknown): AnatomyStyle {
+  if (raw === "xray" || raw === "metallic" || raw === "gray") return raw;
+  return "gray";
+}
 export type FrostGrade = "none" | "cyan_orange" | "warm" | "cool" | "invert";
 /** One open edge where sharp body/ghost may spill past the peek frame. */
 export type PeekBleedEdge = "left" | "right" | "top" | "bottom";
@@ -136,6 +149,8 @@ export type FrostKnobs = {
     /** Max spill distance in px past each open edge (no-matte strip). */
     bleedPx: number;
   };
+  /** Plate look used when peek or behind source is skeleton_anatomy. */
+  anatomyStyle: AnatomyStyle;
   behind: {
     source: FrostSource;
     /**

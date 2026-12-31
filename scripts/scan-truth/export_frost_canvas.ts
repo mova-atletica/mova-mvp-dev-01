@@ -83,13 +83,17 @@ function hubSkeleton(pack: string, angle: string, hub: number) {
   );
 }
 
-function hubSkeletonAnatomy(pack: string, angle: string, hub: number) {
-  const anatomy = path.join(
-    pack,
-    "_v7.5",
-    "anatomy",
-    `skeleton-${angle}-f${String(hub).padStart(3, "0")}.png`
-  );
+function hubSkeletonAnatomy(
+  pack: string,
+  angle: string,
+  hub: number,
+  style = "gray"
+) {
+  const name = `skeleton-${angle}-f${String(hub).padStart(3, "0")}.png`;
+  const anatomy =
+    style === "xray" || style === "metallic"
+      ? path.join(pack, "_v7.5", "anatomy", style, name)
+      : path.join(pack, "_v7.5", "anatomy", name);
   if (existsSync(anatomy)) return anatomy;
   return hubSkeleton(pack, angle, hub);
 }
@@ -143,7 +147,7 @@ async function loadBeatAssets(
     hubSkeleton(pack, beat.angle, beat.hub)
   )) as unknown as CanvasImageSource;
   const skeletonAnatomy = (await loadImage(
-    hubSkeletonAnatomy(pack, beat.angle, beat.hub)
+    hubSkeletonAnatomy(pack, beat.angle, beat.hub, knobs.anatomyStyle)
   )) as unknown as CanvasImageSource;
   const mattes = new Map<number, CanvasImageSource>();
   await Promise.all(

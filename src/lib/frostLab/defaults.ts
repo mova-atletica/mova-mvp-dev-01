@@ -11,6 +11,7 @@ import {
   DRUM_TRACKS,
   FROST_TYPEFACES,
   NICO_SKELETON_HUBS,
+  normalizeAnatomyStyle,
   normalizePeekBleed,
   totalDrumSteps,
 } from "./types";
@@ -211,6 +212,7 @@ export const defaultFrostKnobs = (): FrostKnobs => ({
     bleed: ["right"],
     bleedPx: 220,
   },
+  anatomyStyle: "gray",
   behind: { source: "ghost", invert: false, color: false },
   ghost: {
     lags: [-18, -12, -6, 0],
@@ -276,6 +278,7 @@ export function mergeKnobs(
       bleedPx: over.peek?.bleedPx ?? base.peek.bleedPx ?? 180,
       bleed: normalizePeekBleed(over.peek?.bleed ?? base.peek.bleed),
     },
+    anatomyStyle: normalizeAnatomyStyle(over.anatomyStyle ?? base.anatomyStyle),
     behind: {
       ...base.behind,
       ...over.behind,

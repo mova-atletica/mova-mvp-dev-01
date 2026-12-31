@@ -112,11 +112,35 @@ def load_skeleton(paths: dict, angle: str, hub: int) -> Image.Image:
     return Image.open(p).convert("RGB")
 
 
-def load_skeleton_anatomy(paths: dict, angle: str, hub: int) -> Image.Image:
-    p = paths["anatomy"] / f"skeleton-{angle}-f{hub:03d}.png"
+def anatomy_style(knobs: dict | None) -> str:
+    raw = (knobs or {}).get("anatomyStyle") or "gray"
+    return raw if raw in ("gray", "xray", "metallic") else "gray"
+
+
+def load_skeleton_anatomy(
+    paths: dict, angle: str, hub: int, style: str = "gray"
+) -> Image.Image:
+    name = f"skeleton-{angle}-f{hub:03d}.png"
+    if style in ("xray", "metallic"):
+        p = paths["anatomy"] / style / name
+    else:
+        p = paths["anatomy"] / name
     if p.exists():
-        return Image.open(p).convert("RGB")
+        return Image.open(p)
     return load_skeleton(paths, angle, hub)
+
+
+def anatomy_plate(
+    paths: dict, angle: str, hub: int, knobs: dict, clean: Image.Image
+) -> Image.Image:
+    """Gray and metallic replace the plate. X-ray composites over the clean hub."""
+    style = anatomy_style(knobs)
+    sk = load_skeleton_anatomy(paths, angle, hub, style)
+    if style == "xray" and sk.mode == "RGBA":
+        base = clean.convert("RGBA")
+        plate = sk.resize(base.size, Image.Resampling.LANCZOS)
+        return Image.alpha_composite(base, plate).convert("RGB")
+    return sk.convert("RGB")
 
 
 def load_matte(paths: dict, angle: str, frame: int) -> Image.Image:
@@ -191,7 +215,7 @@ def build_behind(
     clean = load_clean(paths, angle, hub)
     w, h = clean.size
     if src == "skeleton_anatomy":
-        sk = load_skeleton_anatomy(paths, angle, hub)
+        sk = anatomy_plate(paths, angle, hub, knobs, clean)
         return sk.resize((w, h), Image.Resampling.LANCZOS)
     if src == "skeleton":
         sk = load_skeleton(paths, angle, hub)
@@ -312,7 +336,8 @@ def build_peek_source(
     peek = knobs.get("peek") or {}
     src = peek.get("source") or "clean"
     if src == "skeleton_anatomy":
-        img = load_skeleton_anatomy(paths, angle, hub)
+        clean = load_clean(paths, angle, hub)
+        img = anatomy_plate(paths, angle, hub, knobs, clean)
     elif src == "skeleton":
         img = load_skeleton(paths, angle, hub)
     elif src == "ghost":

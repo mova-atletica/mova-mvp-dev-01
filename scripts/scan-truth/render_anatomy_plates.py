@@ -20,6 +20,9 @@ from PIL import Image, ImageDraw
 
 from anatomy_skeleton import (
     ATTRIBUTION,
+    STYLE_LABELS,
+    STYLES,
+    compute_head_snap,
     fit_camera,
     fit_image_correction,
     fit_skeleton,
@@ -74,6 +77,16 @@ def side_by_side(
     return canvas
 
 
+def style_dir(out_dir: Path, style: str) -> Path:
+    if style == "gray":
+        return out_dir
+    return out_dir / style
+
+
+def plate_name(angle: str, key: str) -> str:
+    return f"skeleton-{angle}-f{key}.png"
+
+
 def render_one(
     asset,
     pack: Path,
@@ -82,6 +95,7 @@ def render_one(
     pose_doc: dict,
     out_dir: Path,
     proof_dir: Optional[Path],
+    styles: tuple[str, ...] = STYLES,
 ) -> dict:
     key = f"{hub:03d}"
     frame = pose_doc["frames"].get(key)
@@ -101,15 +115,40 @@ def render_one(
     fitted, meta = fit_skeleton(asset, pose)
     coef, _pred, cam_err = fit_camera(pose)
     corr, snap_err = fit_image_correction(pose, coef)
-    plate = render_plate(asset, fitted, coef, width, height, image_corr=corr)
+    nose_world = meta.pop("head_nose_world")
+    head_snap = compute_head_snap(asset, fitted, pose, coef, corr, nose_world)
+    meta["head_snap_scale"] = round(float(head_snap["scale"]), 4)
+    meta["head_scale_effective"] = round(
+        float(meta["head_scale"]) * float(head_snap["scale"]), 4
+    )
     out_dir.mkdir(parents=True, exist_ok=True)
-    out_path = out_dir / f"skeleton-{angle}-f{key}.png"
-    plate.save(out_path)
+    plates: dict[str, Image.Image] = {}
+    paths: dict[str, str] = {}
+    for style in styles:
+        plate = render_plate(
+            asset,
+            fitted,
+            coef,
+            width,
+            height,
+            image_corr=corr,
+            style=style,
+            head_snap=head_snap,
+        )
+        dest = style_dir(out_dir, style)
+        dest.mkdir(parents=True, exist_ok=True)
+        out_path = dest / plate_name(angle, key)
+        plate.save(out_path)
+        plates[style] = plate
+        paths[style] = str(out_path)
+    gray = plates.get("gray") or next(iter(plates.values()))
     result = {
         "ok": True,
         "angle": angle,
         "hub": hub,
-        "path": str(out_path),
+        "path": paths.get("gray", next(iter(paths.values()))),
+        "paths": paths,
+        "styles": list(styles),
         "camera_px_err": round(cam_err, 2),
         "image_snap_px_err": round(snap_err, 2),
         **meta,
@@ -118,15 +157,22 @@ def render_one(
         proof_dir.mkdir(parents=True, exist_ok=True)
         hf_path = pack / "_v7.4" / "reg" / f"skeleton-{angle}-f{key}.png"
         hf = Image.open(hf_path) if hf_path.is_file() else None
-        overlay = overlay_on_clean(clean, plate)
-        overlay.save(proof_dir / f"overlay-{angle}-f{key}.png")
-        sheet = side_by_side(clean, plate, hf, overlay)
+        overlays = {}
+        for style, plate in plates.items():
+            overlay = overlay_on_clean(clean, plate, style=style)
+            overlay_path = proof_dir / f"overlay-{angle}-f{key}-{style}.png"
+            overlay.save(overlay_path)
+            overlays[style] = str(overlay_path)
+            if style == "gray":
+                overlay.save(proof_dir / f"overlay-{angle}-f{key}.png")
+        sheet = side_by_side(clean, gray.convert("RGB"), hf, Image.open(overlays.get("gray", next(iter(overlays.values())))))
         sheet_path = proof_dir / f"compare-{angle}-f{key}.png"
         # Keep proof sheets readable; full 1080-wide columns are huge.
         sheet.thumbnail((2400, 1400), Image.Resampling.LANCZOS)
         sheet.save(sheet_path)
         result["proof"] = str(sheet_path)
         result["overlay"] = str(proof_dir / f"overlay-{angle}-f{key}.png")
+        result["overlays"] = overlays
     return result
 
 
@@ -142,8 +188,17 @@ def main(argv: Optional[list[str]] = None) -> int:
         help="Default: <pack>/_v7.5/anatomy",
     )
     p.add_argument("--proof-dir", type=Path, default=None)
+    p.add_argument(
+        "--styles",
+        default="gray,xray,metallic",
+        help="Comma-separated styles: gray, xray, metallic",
+    )
     p.add_argument("--skip-fetch-check", action="store_true")
     args = p.parse_args(argv)
+    styles = tuple(s.strip() for s in args.styles.split(",") if s.strip())
+    bad = [s for s in styles if s not in STYLES]
+    if bad:
+        raise SystemExit(f"Unknown styles {bad}. Use {', '.join(STYLES)}")
 
     bones = vendor_dir() / "bones"
     if not bones.is_dir() or not any(bones.glob("*.obj")):
@@ -168,6 +223,7 @@ def main(argv: Optional[list[str]] = None) -> int:
                 pose_doc,
                 out_dir,
                 args.proof_dir,
+                styles,
             )
             results.append(rec)
             status = "ok" if rec.get("ok") else "FAIL"
@@ -178,7 +234,9 @@ def main(argv: Optional[list[str]] = None) -> int:
 
     summary = {
         "attribution": ATTRIBUTION,
+        "styles": {style: STYLE_LABELS[style] for style in styles},
         "rendered": sum(1 for r in results if r.get("ok")),
+        "plates_written": sum(len(r.get("paths") or {}) for r in results if r.get("ok")),
         "failed": failures,
         "results": results,
         "out": str(out_dir),
@@ -186,7 +244,28 @@ def main(argv: Optional[list[str]] = None) -> int:
     summary_path = out_dir / "render_summary.json"
     out_dir.mkdir(parents=True, exist_ok=True)
     summary_path.write_text(json.dumps(summary, indent=2), encoding="utf-8")
-    print(f"rendered {summary['rendered']} plates → {out_dir}")
+    styles_doc = {
+        "attribution": ATTRIBUTION,
+        "default": "gray",
+        "styles": {
+            "gray": {
+                "label": STYLE_LABELS["gray"],
+                "pattern": "skeleton-{angle}-f{hub}.png",
+            },
+            "xray": {
+                "label": STYLE_LABELS["xray"],
+                "pattern": "xray/skeleton-{angle}-f{hub}.png",
+            },
+            "metallic": {
+                "label": STYLE_LABELS["metallic"],
+                "pattern": "metallic/skeleton-{angle}-f{hub}.png",
+            },
+        },
+    }
+    (out_dir / "styles.json").write_text(json.dumps(styles_doc, indent=2), encoding="utf-8")
+    print(
+        f"rendered {summary['rendered']} hubs, {summary['plates_written']} plates → {out_dir}"
+    )
     if failures:
         print(f"{len(failures)} failures")
         return 1

@@ -321,6 +321,22 @@ function isSkeletonSource(source: string): boolean {
   return source === "skeleton" || source === "skeleton_anatomy";
 }
 
+/** Draw a skeleton plate. X-ray anatomy keeps the clean photo underneath. */
+function drawSkeletonPlate(
+  ctx: CanvasRenderingContext2D,
+  assets: FrostAssets,
+  knobs: FrostKnobs,
+  source: string,
+  w: number,
+  h: number
+) {
+  const plate = skeletonPlateForSource(assets, source);
+  if (source === "skeleton_anatomy" && knobs.anatomyStyle === "xray") {
+    drawImageCover(ctx, assets.clean, w, h);
+  }
+  drawImageCover(ctx, plate, w, h);
+}
+
 /** Clean plate + lagged ghost mattes on top. */
 function buildGhostPlate(
   assets: FrostAssets,
@@ -638,7 +654,7 @@ export function composeFrostFrame(
   const bctx = behind.getContext("2d")!;
 
   if (isSkeletonSource(knobs.behind.source)) {
-    drawImageCover(bctx, skeletonPlateForSource(assets, knobs.behind.source), w, h);
+    drawSkeletonPlate(bctx, assets, knobs, knobs.behind.source, w, h);
   } else if (knobs.behind.source === "ghost" && hasGhostSource(assets)) {
     bctx.drawImage(buildGhostPlate(assets, knobs.ghost, w, h), 0, 0);
   } else {
@@ -674,7 +690,7 @@ export function composeFrostFrame(
   peekCanvas.height = h;
   const pctx = peekCanvas.getContext("2d")!;
   if (isSkeletonSource(knobs.peek.source)) {
-    drawImageCover(pctx, skeletonPlateForSource(assets, knobs.peek.source), w, h);
+    drawSkeletonPlate(pctx, assets, knobs, knobs.peek.source, w, h);
   } else if (knobs.peek.source === "ghost" && hasGhostSource(assets)) {
     // Clean "now" + tinted lagged echoes. Do NOT use buildGhostPlate here —
     // that recolors the whole window even when grade is none.

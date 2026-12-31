@@ -39,6 +39,7 @@ import type {
   FrostKnobs,
   FrostRecipe,
   FrostOverlayLayer,
+  AnatomyStyle,
   FrostSource,
   FrostTypeface,
   PeekBleedEdge,
@@ -47,6 +48,7 @@ import type {
   StepsPerBar,
 } from "../../../lib/frostLab/types";
 import {
+  ANATOMY_STYLES,
   DRUM_TRACKS,
   FROST_H,
   FROST_TYPEFACES,
@@ -68,13 +70,15 @@ function assetUrl(
   angle: string,
   hub: number,
   kind: "clean" | "skeleton" | "skeleton_anatomy" | "matte",
-  frame?: number
+  frame?: number,
+  style?: AnatomyStyle
 ) {
   const u = new URL("/api/partner/frost-lab/asset", window.location.origin);
   u.searchParams.set("angle", angle);
   u.searchParams.set("hub", String(hub));
   u.searchParams.set("kind", kind);
   if (frame != null) u.searchParams.set("frame", String(frame));
+  if (kind === "skeleton_anatomy" && style) u.searchParams.set("style", style);
   return u.toString();
 }
 
@@ -554,7 +558,9 @@ function FrostLabInner() {
         const [clean, skeleton, skeletonAnatomy, poseRes] = await Promise.all([
           loadImage(assetUrl(angle, hub, "clean")),
           loadImage(assetUrl(angle, hub, "skeleton")),
-          loadImage(assetUrl(angle, hub, "skeleton_anatomy")).catch(() => null),
+          loadImage(
+            assetUrl(angle, hub, "skeleton_anatomy", undefined, deferredKnobs.anatomyStyle)
+          ).catch(() => null),
           fetch(poseUrl(angle, hub)).then(async (r) => {
             if (!r.ok) return null;
             return r.json() as Promise<{ keypoints?: BeatPose["keypoints"] }>;
@@ -596,6 +602,7 @@ function FrostLabInner() {
     deferredBeat?.angle,
     deferredBeat?.hub,
     deferredKnobs.ghost.lags.join(","),
+    deferredKnobs.anatomyStyle,
   ]);
 
   useEffect(() => {
@@ -628,7 +635,8 @@ function FrostLabInner() {
 
   function assetCacheKey(b: FrostBeat, k: FrostKnobs) {
     const lags = (k.ghost.lags.length ? k.ghost.lags : [0]).join(",");
-    return `${b.angle}-${b.hub}|${lags}`;
+    const style = k.anatomyStyle || "gray";
+    return `${b.angle}-${b.hub}|${lags}|${style}`;
   }
 
   async function ensureBeatAssets(b: FrostBeat, k: FrostKnobs) {
@@ -639,7 +647,9 @@ function FrostLabInner() {
     const [clean, skeleton, skeletonAnatomy, poseRes] = await Promise.all([
       loadImage(assetUrl(b.angle, b.hub, "clean")),
       loadImage(assetUrl(b.angle, b.hub, "skeleton")),
-      loadImage(assetUrl(b.angle, b.hub, "skeleton_anatomy")).catch(() => null),
+      loadImage(
+        assetUrl(b.angle, b.hub, "skeleton_anatomy", undefined, k.anatomyStyle)
+      ).catch(() => null),
       fetch(poseUrl(b.angle, b.hub)).then(async (r) => {
         if (!r.ok) return null;
         return r.json() as Promise<{ keypoints?: BeatPose["keypoints"] }>;
@@ -1708,6 +1718,21 @@ function FrostLabInner() {
                 ]}
               />
             </label>
+            {(visual.peek.source === "skeleton_anatomy" ||
+              visual.behind.source === "skeleton_anatomy") && (
+              <label className="block text-xs">
+                Anatomical style
+                <ExportPanelSelect
+                  aria-label="Anatomical skeleton style"
+                  triggerClassName="mt-1 w-full"
+                  value={visual.anatomyStyle || "gray"}
+                  onSelect={(v) =>
+                    updateVisual({ anatomyStyle: v as AnatomyStyle })
+                  }
+                  options={ANATOMY_STYLES}
+                />
+              </label>
+            )}
             <Slider
               label="Peek blur"
               value={visual.peek.blur}

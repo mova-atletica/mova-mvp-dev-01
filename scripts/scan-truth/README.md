@@ -175,12 +175,17 @@ CC Attribution 4.0 International
 python fetch_bodyparts3d_skeleton.py
 python bake_mp33_poses.py --hubs 10-260:10
 python render_anatomy_plates.py --hubs 10-260:10 \
+  --styles gray,xray,metallic \
   --proof-dir ../../.tmp/scan-truth/anatomy-proof
-# → ~/Downloads/mova-scan-truth/_v7.5/anatomy/skeleton-{angle}-f{hub}.png
+# gray (fit proof): ~/Downloads/mova-scan-truth/_v7.5/anatomy/skeleton-{angle}-f{hub}.png
+# x-ray:            ~/Downloads/mova-scan-truth/_v7.5/anatomy/xray/skeleton-{angle}-f{hub}.png
+# metallic:         ~/Downloads/mova-scan-truth/_v7.5/anatomy/metallic/skeleton-{angle}-f{hub}.png
 ```
 
 Frost lab `/partner/frost-lab` can peek **skeleton (anatomical)** or keep
-**skeleton (HF registered)** for comparison. HF plates in `_v7.4/reg` are unchanged.
+**skeleton (HF registered)** for comparison. When an anatomical source is
+selected, choose **gray (fit proof)**, **x-ray**, or **metallic**. HF plates in
+`_v7.4/reg` are unchanged.
 
 ### Register HF skeleton → source silhouette
 
