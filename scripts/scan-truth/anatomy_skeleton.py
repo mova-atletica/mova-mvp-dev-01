@@ -74,11 +74,12 @@ FOOT_KEYS = (
     "toe",
 )
 
-STYLES = ("gray", "xray", "metallic")
+STYLES = ("gray", "xray", "metallic", "bone")
 STYLE_LABELS = {
     "gray": "gray (fit proof)",
     "xray": "x-ray",
     "metallic": "metallic",
+    "bone": "bone",
 }
 
 MP = {
@@ -766,7 +767,8 @@ def project_points(verts: np.ndarray, coef: np.ndarray) -> np.ndarray:
 
 _CTX = None
 _PROGS: dict[str, object] = {}
-_FBO_CACHE: dict[tuple[int, int], object] = {}
+_FBO_CACHE: dict[tuple, object] = {}
+_QUAD = None
 
 _VERT = """
     #version 410
@@ -787,6 +789,22 @@ _VERT = """
     }
 """
 
+_VERT_LIT = """
+    #version 410
+    in vec3 in_pos;
+    in vec3 in_nrm;
+    in vec3 in_world;
+    out vec3 v_nrm;
+    out vec3 v_world;
+    out float v_depth;
+    void main() {
+        gl_Position = vec4(in_pos, 1.0);
+        v_nrm = in_nrm;
+        v_world = in_world;
+        v_depth = in_pos.z;
+    }
+"""
+
 _FRAG = {
     "gray": """
         #version 410
@@ -801,17 +819,27 @@ _FRAG = {
     """,
     "xray": """
         #version 410
-        in float v_facing;
-        in float v_ndotl;
+        in vec3 v_nrm;
+        in vec3 v_world;
+        in float v_depth;
         out vec4 frag;
         void main() {
-            // Translucent bone: darker center, bright cool rim.
-            float rim = pow(clamp(1.0 - v_facing, 0.0, 1.0), 1.25);
-            float interior = 0.28 + 0.34 * v_ndotl;
-            vec3 cool = vec3(0.70, 0.84, 0.94);
-            vec3 glow = vec3(0.96, 0.99, 1.0);
-            vec3 col = mix(cool * interior, glow, clamp(rim * 1.15, 0.0, 1.0));
-            float alpha = clamp(0.28 + 0.62 * rim + 0.08 * v_ndotl, 0.22, 0.94);
+            vec3 view = vec3(0.0, 0.0, -1.0);
+            vec3 n = normalize(v_nrm);
+            if (dot(n, view) < 0.0) n = -n;
+            vec3 key = normalize(vec3(0.32, -0.38, -0.87));
+            vec3 fill = normalize(vec3(-0.48, 0.12, -0.78));
+            float facing = clamp(dot(n, view), 0.0, 1.0);
+            float rim = pow(1.0 - facing, 1.70);
+            float wrap = 0.46;
+            float keyd = max((dot(n, key) + wrap) / (1.0 + wrap), 0.0);
+            float filld = max((dot(n, fill) + 0.50) / 1.50, 0.0);
+            // Clinical overlay: translucent bone body, brighter cortical rim.
+            float form = 0.60 + 0.26 * keyd + 0.12 * filld;
+            vec3 body = vec3(0.82, 0.92, 0.99) * form;
+            vec3 glow = vec3(0.99, 0.997, 1.0);
+            vec3 col = mix(body, glow, clamp(rim * 1.22, 0.0, 1.0));
+            float alpha = clamp(0.36 + 0.10 * form + 0.52 * rim, 0.34, 0.96);
             frag = vec4(col, alpha);
         }
     """,
@@ -836,7 +864,135 @@ _FRAG = {
             frag = vec4(clamp(metal, 0.0, 1.0), 1.0);
         }
     """,
+    "bone": """
+        #version 410
+        in vec3 v_nrm;
+        in vec3 v_world;
+        in float v_depth;
+        layout(location = 0) out vec4 frag_color;
+        layout(location = 1) out vec4 frag_nrm;
+        float hash31(vec3 p) {
+            p = fract(p * 0.1031);
+            p += dot(p, p.yzx + 33.33);
+            return fract((p.x + p.y) * p.z);
+        }
+        void main() {
+            vec3 view = vec3(0.0, 0.0, -1.0);
+            vec3 n = normalize(v_nrm);
+            if (dot(n, view) < 0.0) n = -n;
+            vec3 key = normalize(vec3(0.34, -0.46, -0.82));
+            vec3 fill = normalize(vec3(-0.52, 0.08, -0.74));
+            vec3 rim_l = normalize(vec3(0.10, 0.42, 0.55));
+            float wrap = 0.38;
+            float keyd = max((dot(n, key) + wrap) / (1.0 + wrap), 0.0);
+            float filld = max((dot(n, fill) + 0.55) / 1.55, 0.0);
+            float facing = clamp(dot(n, view), 0.0, 1.0);
+            float hemi = clamp(-n.y * 0.5 + 0.5, 0.0, 1.0);
+            vec3 ambient = mix(vec3(0.34, 0.28, 0.22), vec3(0.62, 0.64, 0.68), hemi);
+            float grain = hash31(v_world * 62.0);
+            float mottling = hash31(v_world * 18.0);
+            vec3 ivory = vec3(0.94, 0.87, 0.72);
+            ivory *= 0.93 + 0.09 * grain;
+            ivory = mix(ivory, vec3(0.90, 0.80, 0.64), mottling * 0.18);
+            vec3 half_v = normalize(key + view);
+            float spec = pow(max(dot(n, half_v), 0.0), 26.0);
+            float rim = pow(1.0 - facing, 2.6) * max(dot(n, rim_l), 0.0);
+            vec3 col = ivory * (ambient * 0.40 + keyd * 0.68 + filld * 0.24);
+            col += vec3(1.0, 0.97, 0.90) * spec * 0.34;
+            col += vec3(0.92, 0.94, 0.96) * rim * 0.14;
+            frag_color = vec4(clamp(col, 0.0, 1.0), 1.0);
+            frag_nrm = vec4(n * 0.5 + 0.5, 1.0);
+        }
+    """,
 }
+
+_QUAD_VERT = """
+    #version 410
+    in vec2 in_pos;
+    out vec2 v_uv;
+    void main() {
+        v_uv = in_pos * 0.5 + 0.5;
+        gl_Position = vec4(in_pos, 0.0, 1.0);
+    }
+"""
+
+_AO_FRAG = """
+    #version 410
+    uniform sampler2D u_depth;
+    uniform sampler2D u_normal;
+    uniform vec2 u_texel;
+    in vec2 v_uv;
+    out float frag_ao;
+    void main() {
+        float z = texture(u_depth, v_uv).r;
+        if (z >= 0.999) {
+            frag_ao = 1.0;
+            return;
+        }
+        vec3 n = normalize(texture(u_normal, v_uv).xyz * 2.0 - 1.0);
+        float radius = 8.5;
+        vec2 taps[16] = vec2[](
+            vec2(1.0, 0.0), vec2(-1.0, 0.0), vec2(0.0, 1.0), vec2(0.0, -1.0),
+            vec2(0.707, 0.707), vec2(-0.707, 0.707), vec2(0.707, -0.707), vec2(-0.707, -0.707),
+            vec2(0.38, 0.92), vec2(-0.38, 0.92), vec2(0.38, -0.92), vec2(-0.38, -0.92),
+            vec2(0.92, 0.38), vec2(-0.92, 0.38), vec2(0.92, -0.38), vec2(-0.92, -0.38)
+        );
+        float occ = 0.0;
+        float cavity = 0.0;
+        for (int i = 0; i < 16; i++) {
+            vec2 uv2 = v_uv + taps[i] * u_texel * radius;
+            float z2 = texture(u_depth, uv2).r;
+            if (z2 >= 0.999) {
+                continue;
+            }
+            float closer = z - z2;
+            if (closer > 0.0018 && closer < 0.075) {
+                occ += 1.0 - closer / 0.075;
+            }
+            if (closer > 0.0008) {
+                cavity += 1.0;
+            }
+        }
+        // Depth valley: sockets and rib gaps sit behind nearby bone.
+        float valley = 0.0;
+        float z_l = texture(u_depth, v_uv - vec2(u_texel.x * 2.0, 0.0)).r;
+        float z_r = texture(u_depth, v_uv + vec2(u_texel.x * 2.0, 0.0)).r;
+        float z_u = texture(u_depth, v_uv - vec2(0.0, u_texel.y * 2.0)).r;
+        float z_d = texture(u_depth, v_uv + vec2(0.0, u_texel.y * 2.0)).r;
+        if (z_l < 0.999) valley += max(z - z_l, 0.0);
+        if (z_r < 0.999) valley += max(z - z_r, 0.0);
+        if (z_u < 0.999) valley += max(z - z_u, 0.0);
+        if (z_d < 0.999) valley += max(z - z_d, 0.0);
+        float ao = 1.0 - clamp(occ / 16.0, 0.0, 1.0) * 0.78;
+        ao *= 1.0 - clamp(cavity / 16.0, 0.0, 1.0) * 0.28;
+        ao *= 1.0 - clamp(valley * 9.0, 0.0, 0.42);
+        // Keep grazing rims from going black so bone edges stay readable.
+        float facing = clamp(abs(n.z), 0.0, 1.0);
+        ao = mix(max(ao, 0.62), ao, facing);
+        frag_ao = clamp(ao, 0.28, 1.0);
+    }
+"""
+
+_COMPOSITE_FRAG = """
+    #version 410
+    uniform sampler2D u_color;
+    uniform sampler2D u_ao;
+    in vec2 v_uv;
+    out vec4 frag;
+    void main() {
+        vec4 src = texture(u_color, v_uv);
+        if (src.a < 0.01) {
+            frag = vec4(0.0);
+            return;
+        }
+        float ao = texture(u_ao, v_uv).r;
+        float lum = dot(src.rgb, vec3(0.30, 0.50, 0.20));
+        // Recess darkening, with highlights left bright enough to read.
+        float shade = mix(0.46, 1.0, ao);
+        shade = mix(shade, max(shade, 0.80), smoothstep(0.68, 0.92, lum));
+        frag = vec4(src.rgb * shade, src.a);
+    }
+"""
 
 
 def _gl(style: str = "gray"):
@@ -849,9 +1005,75 @@ def _gl(style: str = "gray"):
         _CTX = moderngl.create_standalone_context()
     prog = _PROGS.get(style)
     if prog is None:
-        prog = _CTX.program(vertex_shader=_VERT, fragment_shader=_FRAG[style])
+        vert = _VERT_LIT if style in ("xray", "bone") else _VERT
+        prog = _CTX.program(vertex_shader=vert, fragment_shader=_FRAG[style])
         _PROGS[style] = prog
     return _CTX, prog
+
+
+def _post_prog(name: str, frag: str):
+    global _CTX
+    import moderngl
+
+    if _CTX is None:
+        _CTX = moderngl.create_standalone_context()
+    prog = _PROGS.get(name)
+    if prog is None:
+        prog = _CTX.program(vertex_shader=_QUAD_VERT, fragment_shader=frag)
+        _PROGS[name] = prog
+    return prog
+
+
+def _quad():
+    global _QUAD
+    ctx = _CTX
+    if _QUAD is None:
+        import numpy as np
+
+        _QUAD = ctx.buffer(
+            np.array([-1.0, -1.0, 1.0, -1.0, -1.0, 1.0, 1.0, 1.0], dtype="f4").tobytes()
+        )
+    return _QUAD
+
+
+def _draw_quad(prog) -> None:
+    vao = _CTX.vertex_array(prog, [(_quad(), "2f", "in_pos")])
+    vao.render(mode=_CTX.TRIANGLE_STRIP)
+    vao.release()
+
+
+def _lit_targets(width: int, height: int, with_normals: bool):
+    key = ("lit", width, height, with_normals)
+    cached = _FBO_CACHE.get(key)
+    if cached is not None:
+        return cached
+    ctx = _CTX
+    color = ctx.texture((width, height), 4)
+    color.filter = (ctx.LINEAR, ctx.LINEAR)
+    depth = ctx.depth_texture((width, height))
+    depth.filter = (ctx.NEAREST, ctx.NEAREST)
+    attachments = [color]
+    normal = None
+    if with_normals:
+        normal = ctx.texture((width, height), 4)
+        normal.filter = (ctx.LINEAR, ctx.LINEAR)
+        attachments.append(normal)
+    fbo = ctx.framebuffer(color_attachments=attachments, depth_attachment=depth)
+    ao = ctx.texture((width, height), 1, dtype="f4")
+    ao.filter = (ctx.LINEAR, ctx.LINEAR)
+    ao_fbo = ctx.simple_framebuffer((width, height), components=4)
+    out_fbo = ctx.simple_framebuffer((width, height), components=4)
+    packed = {
+        "fbo": fbo,
+        "color": color,
+        "normal": normal,
+        "depth": depth,
+        "ao": ao,
+        "ao_fbo": ao_fbo,
+        "out_fbo": out_fbo,
+    }
+    _FBO_CACHE[key] = packed
+    return packed
 
 
 def _face_normals(verts: np.ndarray, faces: np.ndarray) -> np.ndarray:
@@ -865,6 +1087,86 @@ def _face_normals(verts: np.ndarray, faces: np.ndarray) -> np.ndarray:
     lens = np.linalg.norm(nrm, axis=1, keepdims=True)
     lens = np.maximum(lens, 1e-9)
     return nrm / lens
+
+
+def _project_meshes(
+    asset: SkeletonAsset,
+    fitted: list[np.ndarray],
+    coef: np.ndarray,
+    width: int,
+    height: int,
+    image_corr: Optional[np.ndarray],
+    head_snap: Optional[dict],
+) -> list[tuple[np.ndarray, np.ndarray, np.ndarray, np.ndarray]]:
+    z_all = np.concatenate([v[:, 2] for v in fitted])
+    z0, z1 = float(z_all.min()), float(z_all.max())
+    span = max(z1 - z0, 1e-4)
+    packed = []
+    for mesh, verts in zip(asset.meshes, fitted):
+        pix = project_points(verts, coef)
+        if image_corr is not None:
+            pix = apply_image_correction(pix, image_corr)
+        if head_snap is not None and mesh.group == "head":
+            pix = apply_head_snap(pix, head_snap)
+        ndc = np.empty((len(verts), 3), dtype=np.float32)
+        ndc[:, 0] = (pix[:, 0] / width) * 2.0 - 1.0
+        ndc[:, 1] = 1.0 - (pix[:, 1] / height) * 2.0
+        # Smaller MediaPipe z is closer to camera.
+        ndc[:, 2] = ((verts[:, 2] - z0) / span) * 1.8 - 0.9
+        nrm = _face_normals(verts, mesh.faces).astype(np.float32)
+        packed.append(
+            (ndc, nrm, verts.astype(np.float32), mesh.faces.astype(np.int32))
+        )
+    return packed
+
+
+def _draw_meshes(ctx, prog, packed, with_world: bool) -> None:
+    for ndc, nrm, world, faces in packed:
+        vbo_p = ctx.buffer(ndc.tobytes())
+        vbo_n = ctx.buffer(nrm.tobytes())
+        ibo = ctx.buffer(faces.tobytes())
+        attribs = [(vbo_p, "3f", "in_pos"), (vbo_n, "3f", "in_nrm")]
+        vbo_w = None
+        if with_world:
+            vbo_w = ctx.buffer(world.tobytes())
+            attribs.append((vbo_w, "3f", "in_world"))
+        vao = ctx.vertex_array(prog, attribs, ibo)
+        vao.render()
+        vao.release()
+        vbo_p.release()
+        vbo_n.release()
+        if vbo_w is not None:
+            vbo_w.release()
+        ibo.release()
+
+
+def _apply_bone_ao(width: int, height: int, targets: dict) -> None:
+    ctx = _CTX
+    ao_tex = targets["ao"]
+    ao_fbo = targets.get("ao_mrt")
+    if ao_fbo is None:
+        ao_fbo = ctx.framebuffer(color_attachments=[ao_tex])
+        targets["ao_mrt"] = ao_fbo
+    ao_prog = _post_prog("ao", _AO_FRAG)
+    ao_fbo.use()
+    ctx.disable(ctx.DEPTH_TEST)
+    ctx.disable(ctx.BLEND)
+    targets["depth"].use(0)
+    targets["normal"].use(1)
+    ao_prog["u_depth"].value = 0
+    ao_prog["u_normal"].value = 1
+    ao_prog["u_texel"].value = (1.0 / width, 1.0 / height)
+    _draw_quad(ao_prog)
+
+    out_fbo = targets["out_fbo"]
+    out_fbo.use()
+    ctx.clear(0.0, 0.0, 0.0, 0.0)
+    comp = _post_prog("bone_composite", _COMPOSITE_FRAG)
+    targets["color"].use(0)
+    ao_tex.use(1)
+    comp["u_color"].value = 0
+    comp["u_ao"].value = 1
+    _draw_quad(comp)
 
 
 def render_plate(
@@ -881,17 +1183,42 @@ def render_plate(
     if style not in STYLES:
         raise ValueError(f"style must be one of {STYLES}")
     ctx, prog = _gl(style)
+    packed = _project_meshes(
+        asset, fitted, coef, width, height, image_corr, head_snap
+    )
+
+    if style in ("xray", "bone"):
+        targets = _lit_targets(width, height, with_normals=(style == "bone"))
+        fbo = targets["fbo"]
+        fbo.use()
+        ctx.clear(0.0, 0.0, 0.0, 0.0)
+        ctx.enable(ctx.DEPTH_TEST)
+        if style == "xray":
+            ctx.enable(ctx.BLEND)
+            ctx.blend_func = ctx.SRC_ALPHA, ctx.ONE_MINUS_SRC_ALPHA
+        else:
+            ctx.disable(ctx.BLEND)
+        _draw_meshes(ctx, prog, packed, with_world=True)
+        if style == "xray":
+            raw = fbo.read(components=4, alignment=1)
+            img = Image.frombytes("RGBA", (width, height), raw).transpose(
+                Image.Transpose.FLIP_TOP_BOTTOM
+            )
+            ctx.disable(ctx.BLEND)
+            return img
+        _apply_bone_ao(width, height, targets)
+        raw = targets["out_fbo"].read(components=4, alignment=1)
+        return Image.frombytes("RGBA", (width, height), raw).transpose(
+            Image.Transpose.FLIP_TOP_BOTTOM
+        )
+
     key = (width, height)
     fbo = _FBO_CACHE.get(key)
     if fbo is None:
         fbo = ctx.simple_framebuffer((width, height), components=4)
         _FBO_CACHE[key] = fbo
     fbo.use()
-    if style == "xray":
-        ctx.clear(0.0, 0.0, 0.0, 0.0)
-        ctx.enable(ctx.BLEND)
-        ctx.blend_func = ctx.SRC_ALPHA, ctx.ONE_MINUS_SRC_ALPHA
-    elif style == "metallic":
+    if style == "metallic":
         ctx.clear(16 / 255.0, 16 / 255.0, 18 / 255.0, 1.0)
         ctx.disable(ctx.BLEND)
     else:
@@ -900,51 +1227,30 @@ def render_plate(
     ctx.enable(ctx.DEPTH_TEST)
     # MediaPipe world: camera looks toward +Z, so light from the camera.
     prog["u_light"].value = (0.15, -0.25, -0.96)
-
-    z_all = np.concatenate([v[:, 2] for v in fitted])
-    z0, z1 = float(z_all.min()), float(z_all.max())
-    span = max(z1 - z0, 1e-4)
-
-    pos_all = []
-    for mesh, verts in zip(asset.meshes, fitted):
-        pix = project_points(verts, coef)
-        if image_corr is not None:
-            pix = apply_image_correction(pix, image_corr)
-        if head_snap is not None and mesh.group == "head":
-            pix = apply_head_snap(pix, head_snap)
-        ndc = np.empty((len(verts), 3), dtype=np.float32)
-        ndc[:, 0] = (pix[:, 0] / width) * 2.0 - 1.0
-        ndc[:, 1] = 1.0 - (pix[:, 1] / height) * 2.0
-        # Smaller MediaPipe z is closer to camera.
-        ndc[:, 2] = ((verts[:, 2] - z0) / span) * 1.8 - 0.9
-        nrm = _face_normals(verts, mesh.faces).astype(np.float32)
-        pos_all.append((ndc, nrm, mesh.faces.astype(np.int32)))
-
-    for ndc, nrm, faces in pos_all:
-        vbo_p = ctx.buffer(ndc.tobytes())
-        vbo_n = ctx.buffer(nrm.tobytes())
-        ibo = ctx.buffer(faces.tobytes())
-        vao = ctx.vertex_array(
-            prog,
-            [(vbo_p, "3f", "in_pos"), (vbo_n, "3f", "in_nrm")],
-            ibo,
-        )
-        vao.render()
-        vao.release()
-        vbo_p.release()
-        vbo_n.release()
-        ibo.release()
-
-    if style == "xray":
-        raw = fbo.read(components=4, alignment=1)
-        img = Image.frombytes("RGBA", (width, height), raw).transpose(
-            Image.Transpose.FLIP_TOP_BOTTOM
-        )
-        ctx.disable(ctx.BLEND)
-        return img
+    _draw_meshes(ctx, prog, packed, with_world=False)
     raw = fbo.read(components=3, alignment=1)
     img = Image.frombytes("RGB", (width, height), raw).transpose(Image.Transpose.FLIP_TOP_BOTTOM)
     return img
+
+
+def _xray_clinical_overlay(base: Image.Image, plate_rgba: Image.Image) -> Image.Image:
+    """Cool translucent bone over the photo, with tissue darkened under the bone.
+
+    Straight alpha compositing of a light plate on skin reads as a faint ghost.
+    Darkening the tissue and adding a cool bone tint keeps the photo visible
+    through the bone while rims stay brighter than the interior.
+    """
+    photo = np.asarray(base.convert("RGB")).astype(np.float32)
+    plate = np.asarray(plate_rgba.convert("RGBA")).astype(np.float32)
+    alpha = np.clip(plate[..., 3:4] / 255.0, 0.0, 1.0)
+    alpha = (alpha ** 1.02) * 0.94
+    lum = plate[..., :3].mean(axis=2, keepdims=True) / 255.0
+    cool = np.array([186.0, 214.0, 236.0], dtype=np.float32) * (0.58 + 0.42 * lum)
+    out = photo * (1.0 - 0.22 * alpha) + cool * alpha * 0.78
+    knee = 226.0
+    over = np.maximum(out - knee, 0.0)
+    out = np.where(out < knee, out, knee + over * 0.32)
+    return Image.fromarray(np.clip(out, 0, 255).astype(np.uint8))
 
 
 def overlay_on_clean(
@@ -954,11 +1260,18 @@ def overlay_on_clean(
     style: str = "gray",
 ) -> Image.Image:
     base = clean.convert("RGB").resize(plate.size, Image.Resampling.LANCZOS)
-    if style == "xray":
+    if style == "xray-legacy":
         plate_rgba = plate.convert("RGBA").resize(base.size, Image.Resampling.LANCZOS)
-        canvas = base.convert("RGBA")
-        # Photo stays visible through the translucent bone.
-        return Image.alpha_composite(canvas, plate_rgba).convert("RGB")
+        return Image.alpha_composite(base.convert("RGBA"), plate_rgba).convert("RGB")
+    if style in ("xray", "bone"):
+        plate_rgba = plate.convert("RGBA").resize(base.size, Image.Resampling.LANCZOS)
+        if style == "xray":
+            return _xray_clinical_overlay(base, plate_rgba)
+        # Ivory bone stays opaque enough for recesses and highlights to read.
+        arr = np.asarray(plate_rgba).astype(np.float32)
+        arr[..., 3] *= min(max(alpha + 0.38, 0.0), 1.0)
+        plate_rgba = Image.fromarray(np.clip(arr, 0, 255).astype(np.uint8), "RGBA")
+        return Image.alpha_composite(base.convert("RGBA"), plate_rgba).convert("RGB")
     arr_b = np.asarray(base).astype(np.float32)
     arr_p = np.asarray(plate.convert("RGB")).astype(np.float32)
     lum = arr_p.mean(axis=2, keepdims=True)

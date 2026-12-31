@@ -191,7 +191,7 @@ def main(argv: Optional[list[str]] = None) -> int:
     p.add_argument(
         "--styles",
         default="gray,xray,metallic",
-        help="Comma-separated styles: gray, xray, metallic",
+        help="Comma-separated styles: gray, xray, metallic, bone",
     )
     p.add_argument("--skip-fetch-check", action="store_true")
     args = p.parse_args(argv)
@@ -259,6 +259,10 @@ def main(argv: Optional[list[str]] = None) -> int:
             "metallic": {
                 "label": STYLE_LABELS["metallic"],
                 "pattern": "metallic/skeleton-{angle}-f{hub}.png",
+            },
+            "bone": {
+                "label": STYLE_LABELS["bone"],
+                "pattern": "bone/skeleton-{angle}-f{hub}.png",
             },
         },
     }
