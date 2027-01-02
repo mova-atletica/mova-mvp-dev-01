@@ -355,7 +355,23 @@ def composite(bg: np.ndarray, body: np.ndarray, alpha: np.ndarray) -> np.ndarray
     return np.clip(out, 0, 255).astype(np.uint8)
 
 
+def _ascii_glyph_color(cell_rgb: np.ndarray, lum: float) -> tuple[int, int, int]:
+    """Color one glyph from the cell it samples, lifted so it stays readable."""
+    mean = cell_rgb.reshape(-1, 3).mean(axis=0).astype(np.float32)
+    hsv = cv2.cvtColor(np.uint8([[np.clip(mean, 0, 255)]]), cv2.COLOR_RGB2HSV)[0, 0].astype(np.float32)
+    # Keep the sampled hue. A small saturation lift stops pale sky and wall
+    # from collapsing to gray, without turning the field into a flat ramp.
+    if hsv[1] >= 10:
+        hsv[1] = min(255.0, hsv[1] * 1.22 + 10.0)
+    # Near-black field. Value follows the cell luminance so denser cells stay
+    # brighter, with a floor so dark sea and shadow cells still read.
+    hsv[2] = float(np.clip(152.0 + 92.0 * lum, 150.0, 246.0))
+    painted = cv2.cvtColor(np.uint8([[hsv.astype(np.uint8)]]), cv2.COLOR_HSV2RGB)[0, 0]
+    return int(painted[0]), int(painted[1]), int(painted[2])
+
+
 def ascii_background(rgb: np.ndarray) -> np.ndarray:
+    """ASCII field sampled from the source. The person is composited later."""
     h, w = rgb.shape[:2]
     y = luminance(rgb)
     canvas = Image.new("RGB", (w, h), (4, 5, 8))
@@ -375,9 +391,9 @@ def ascii_background(rgb: np.ndarray) -> np.ndarray:
             ch = ramp[min(last, int(lum * last + 0.5))]
             if ch == " ":
                 continue
-            # Pale glyphs; brighter cells read denser, matching a luminance ramp.
-            shade = int(168 + 80 * lum)
-            draw.text((x0, y0 - 1), ch, font=font, fill=(shade, shade, min(255, shade + 8)))
+            # Character comes from luminance. Color comes from the source cell.
+            fill = _ascii_glyph_color(rgb[y0 : y0 + ASCII_CELL, x0 : x0 + ASCII_CELL], lum)
+            draw.text((x0, y0 - 1), ch, font=font, fill=fill)
     return np.asarray(canvas, dtype=np.uint8)
 
 

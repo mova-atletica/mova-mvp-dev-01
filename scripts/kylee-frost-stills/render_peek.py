@@ -26,11 +26,15 @@ from pathlib import Path
 import cv2
 import numpy as np
 
+from rembg import new_session, remove
+from PIL import Image
+
 from render_stills import (
     GHOST_LAGS_SEC,
     ascii_background,
     color_band_background,
     composite,
+    draw_dotted_guides,
     ghost_layer,
     grade_body,
     load_rgb,
@@ -50,6 +54,9 @@ CLIPS = (
     "kylee-yoga-inversion-2",
     "kylee-yoga-5-back",
 )
+# Cached full-frame mattes stop at the wrists on these handstands.
+HAND_RECOVERY_SLUGS = frozenset({"kylee-yoga-inversion-01", "kylee-yoga-inversion-2"})
+_HAND_SESSION = None
 
 
 def background_family(name: str) -> str:
@@ -94,6 +101,69 @@ def frost_color(rgb: np.ndarray, blur: float = 26.0, grain: float = 8.0) -> np.n
 def body_box(alpha: np.ndarray) -> tuple[int, int, int, int]:
     ys, xs = np.where(alpha > 0.45)
     return int(xs.min()), int(ys.min()), int(xs.max()), int(ys.max())
+
+
+def hand_session():
+    """Local crop model that keeps palms and fingers the full-frame matte dropped."""
+    global _HAND_SESSION
+    if _HAND_SESSION is None:
+        _HAND_SESSION = new_session("birefnet-general-lite")
+    return _HAND_SESSION
+
+
+def recover_hand_alpha(src: np.ndarray, alpha: np.ndarray, slug: str) -> np.ndarray:
+    """Restore handstand hands that the cached matte cut off at the wrists.
+
+    A tight crop around the mat contact keeps the fingers. Warm skin connected
+    to the wrist is kept. The cool cast shadow on the mat is dropped.
+    """
+    if slug not in HAND_RECOVERY_SLUGS:
+        return alpha
+    h, w = alpha.shape
+    x0, _y0, x1, y1 = body_box(alpha)
+    cy0 = max(0, y1 - int(0.10 * h))
+    cy1 = min(h, y1 + int(0.05 * h))
+    cx0 = max(0, x0 - int(0.06 * w))
+    cx1 = min(w, x1 + int(0.08 * w))
+    crop = src[cy0:cy1, cx0:cx1]
+    cut = remove(Image.fromarray(crop), session=hand_session()).convert("RGBA")
+    crop_alpha = np.asarray(cut.split()[-1], dtype=np.float32) / 255.0
+    gray = cv2.cvtColor(src, cv2.COLOR_RGB2GRAY)
+    warm = src[..., 0].astype(np.int16) - src[..., 2].astype(np.int16)
+    candidate = np.zeros((h, w), dtype=bool)
+    local = (crop_alpha >= 0.40) & (alpha[cy0:cy1, cx0:cx1] < 0.45)
+    candidate[cy0:cy1, cx0:cx1] = local
+    # Hands stay warm. The mat shadow on inversion 2 is cool and sits left of the fingers.
+    skin = candidate & (warm >= -4) & (gray < 172)
+    seed = cv2.dilate((alpha > 0.45).astype(np.uint8), np.ones((19, 19), np.uint8)).astype(bool)
+    core = np.zeros_like(skin)
+    count, labels = cv2.connectedComponents(skin.astype(np.uint8))
+    for index in range(1, count):
+        component = labels == index
+        if (component & seed).any():
+            core |= component
+    core = cv2.morphologyEx(
+        core.astype(np.uint8),
+        cv2.MORPH_CLOSE,
+        cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (5, 5)),
+    ).astype(bool)
+    # A one-pixel fringe catches shadowed finger edges without reaching the shadow bar.
+    fringe = cv2.dilate(core.astype(np.uint8), np.ones((3, 3), np.uint8)).astype(bool)
+    kept = core | (fringe & candidate & (warm >= -8) & (gray < 168))
+    connected = np.zeros_like(kept)
+    count, labels = cv2.connectedComponents(kept.astype(np.uint8))
+    for index in range(1, count):
+        component = labels == index
+        if (component & seed).any() or (component & core).any():
+            connected |= component
+    # Drop hairline shadow streaks. Fingers stay thicker than this ridge.
+    ridge = cv2.distanceTransform(connected.astype(np.uint8), cv2.DIST_L2, 5) >= 2.0
+    connected = cv2.dilate(ridge.astype(np.uint8), np.ones((3, 3), np.uint8)).astype(bool) & connected
+    recovered = alpha.copy()
+    full_crop = np.zeros_like(alpha)
+    full_crop[cy0:cy1, cx0:cx1] = crop_alpha
+    recovered[connected] = np.maximum(recovered[connected], np.maximum(full_crop[connected], 0.92))
+    return recovered
 
 
 def rect_px(w: int, h: int, x: float, y: float, wf: float, hf: float) -> tuple[int, int, int, int]:
@@ -206,10 +276,13 @@ def compose_peek(
 def load_clip(slug: str) -> dict:
     src = load_rgb(WORK / f"{slug}_src.jpg")
     alpha = cv2.imread(str(WORK / f"{slug}_alpha.png"), cv2.IMREAD_GRAYSCALE).astype(np.float32) / 255.0
+    alpha = recover_hand_alpha(src, alpha, slug)
     palette = scene_palette(src, alpha)
     graded = grade_body(src, alpha, palette)
     ascii_bg = ascii_background(src)
-    bands_bg = color_band_background(src.shape[0], src.shape[1], palette)
+    bands_plain = color_band_background(src.shape[0], src.shape[1], palette)
+    # First-look color-band stills keep the dotted center line and hip guide.
+    bands_bg = draw_dotted_guides(bands_plain, alpha)
     ghosts_scene = src.copy()
     ghosts = []
     for i, _lag in enumerate(GHOST_LAGS_SEC):
@@ -222,8 +295,8 @@ def load_clip(slug: str) -> dict:
     scene_graded = composite(src, graded, alpha)
     ascii_clean = composite(ascii_bg, src, alpha)
     ascii_graded = composite(ascii_bg, graded, alpha)
-    bands_clean = composite(bands_bg, src, alpha)
-    bands_graded = composite(bands_bg, graded, alpha)
+    bands_clean = draw_dotted_guides(composite(bands_plain, src, alpha), alpha)
+    bands_graded = draw_dotted_guides(composite(bands_plain, graded, alpha), alpha)
     scene_ghosts = composite(ghosts_scene, graded, alpha)
     return {
         "src": src,
@@ -273,7 +346,8 @@ def shots_for(slug: str, alpha: np.ndarray) -> list[dict]:
     # Left edge cuts the body; the window stays wide enough for the ghost trail on the right.
     left = clamp_win(b["cx"] - 0.05, b["cy"] - 0.22, b["bw"] + 0.12, 0.46)
     right = clamp_win(b["cx"] - 0.02, b["cy"] - 0.20, b["bw"] * 0.55 + 0.10, 0.44)
-    small_high = clamp_win(b["cx"] - 0.12, b["y0"] - 0.02, 0.24, 0.15)
+    # Small high window covers the feet, including the toes, and cuts the legs.
+    small_high = clamp_win(b["cx"] - 0.12, b["y0"] - 0.06, 0.24, 0.20)
     # Small window sits off-center so the handstand is not boxed in the middle.
     cross = clamp_win(b["x0"] - 0.03, b["cy"] - 0.07, 0.16, 0.15)
     cross_right = clamp_win(b["cx"] - 0.01, b["cy"] - 0.08, 0.16, 0.16)
@@ -293,7 +367,8 @@ def shots_for(slug: str, alpha: np.ndarray) -> list[dict]:
             # Color-block pairings. Scene on bands, bands on scene, bands on ASCII.
             {"size": "medium", "loc": "high", "mode": "outside", "win": high, "behind": "bands", "peek": "scene-clean", "edges": ("bottom",)},
             {"size": "large", "loc": "center", "mode": "inside", "win": large, "behind": "scene", "peek": "bands-graded", "edges": ()},
-            {"size": "small", "loc": "right", "mode": "outside", "win": cross_right, "behind": "ascii", "peek": "bands-clean", "edges": ()},
+            # ASCII frost has no person, so the matte must spill past the window.
+            {"size": "small", "loc": "right", "mode": "outside", "win": cross_right, "behind": "ascii", "peek": "bands-clean", "edges": ("top", "bottom", "left", "right")},
             {"size": "medium", "loc": "low", "mode": "outside", "win": low, "behind": "bands", "peek": "ascii-graded", "edges": ("top",)},
         ]
     if slug == "kylee-yoga-inversion-2":
@@ -305,7 +380,8 @@ def shots_for(slug: str, alpha: np.ndarray) -> list[dict]:
             {"size": "large", "loc": "center", "mode": "inside", "win": large, "behind": "scene", "peek": "bands-graded", "edges": ()},
             {"size": "medium", "loc": "left", "mode": "outside", "win": left, "behind": "bands", "peek": "scene-ghosts", "edges": ("left",)},
             {"size": "small", "loc": "high", "mode": "outside", "win": small_high, "behind": "ascii", "peek": "bands-graded", "edges": ("bottom",)},
-            {"size": "small", "loc": "right", "mode": "outside", "win": cross_right, "behind": "bands", "peek": "ascii-clean", "edges": ()},
+            # Color-band frost has no person, so the matte must spill past the window.
+            {"size": "small", "loc": "right", "mode": "outside", "win": cross_right, "behind": "bands", "peek": "ascii-clean", "edges": ("top", "bottom", "left", "right")},
         ]
     return [
         {"size": "large", "loc": "center", "mode": "inside", "win": large, "behind": "scene", "peek": "ascii-graded", "edges": ()},
@@ -314,7 +390,8 @@ def shots_for(slug: str, alpha: np.ndarray) -> list[dict]:
         {"size": "small", "loc": "left", "mode": "outside", "win": cross, "behind": "scene", "peek": "ascii-clean", "edges": ()},
         {"size": "large", "loc": "center", "mode": "inside", "win": large, "behind": "scene", "peek": "bands-graded", "edges": ()},
         {"size": "medium", "loc": "right", "mode": "outside", "win": right, "behind": "bands", "peek": "scene-clean", "edges": ("left",)},
-        {"size": "small", "loc": "left", "mode": "outside", "win": cross, "behind": "ascii", "peek": "bands-clean", "edges": ()},
+        # ASCII frost has no person, so the matte must spill past the window.
+        {"size": "small", "loc": "left", "mode": "outside", "win": cross, "behind": "ascii", "peek": "bands-clean", "edges": ("top", "bottom", "left", "right")},
         {"size": "medium", "loc": "low", "mode": "outside", "win": low, "behind": "bands", "peek": "ascii-graded", "edges": ("top",)},
     ]
 
@@ -347,9 +424,14 @@ def render_shot(clip: dict, slug: str, shot: dict) -> dict:
     alpha = clip["alpha"]
     h, w = alpha.shape
     rect = rect_px(w, h, *shot["win"])
-    spill = shot["mode"] == "outside" and bool(shot["edges"])
+    edges = tuple(shot["edges"])
+    # ASCII and color-band frost do not carry the body. Spill the whole matte
+    # so the person stays visible outside the window.
+    if shot["mode"] == "outside" and shot["behind"] in ("ascii", "bands"):
+        edges = ("top", "bottom", "left", "right")
+    spill = shot["mode"] == "outside" and bool(edges)
     behind_family = background_family(shot["behind"])
-    bleed_px = bleed_reach(alpha, rect, shot["edges"]) if spill else 0
+    bleed_px = bleed_reach(alpha, rect, edges) if spill else 0
     if behind_family == "ascii":
         blur, grain = 5.5, 3.0
     elif behind_family == "bands":
@@ -362,7 +444,7 @@ def render_shot(clip: dict, slug: str, shot: dict) -> dict:
         clip["plates"][shot["peek"]],
         alpha,
         rect,
-        shot["edges"],
+        edges,
         bleed_px,
         spill,
         blur=blur,
@@ -380,7 +462,7 @@ def render_shot(clip: dict, slug: str, shot: dict) -> dict:
         "mode": shot["mode"],
         "behind": shot["behind"],
         "peek": shot["peek"],
-        "bleed": list(shot["edges"]),
+        "bleed": list(edges),
         "bleed_px": bleed_px,
         "window": [round(v, 3) for v in shot["win"]],
         "matte_outside": round(outside, 3),
