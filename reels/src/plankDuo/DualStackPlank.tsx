@@ -81,7 +81,7 @@ export type DualStackPlankProps = {
 
 /** Matches app body / frost-lab mono stack (next/font --font-roboto-mono). */
 const DUAL_STACK_FONT =
-  'var(--font-roboto-mono), "Roboto Mono", ui-monospace, monospace';
+  'var(--font-roboto-mono, "Roboto Mono"), "Roboto Mono", ui-monospace, monospace';
 
 function glassSurface(
   glass: DualStackSlideConfig["glass"],
