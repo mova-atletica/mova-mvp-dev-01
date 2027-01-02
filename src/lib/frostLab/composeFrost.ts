@@ -9,6 +9,13 @@ import type {
   PeekBleedEdge,
 } from "./types";
 import {
+  buildKyleeBehindPlate,
+  buildKyleePeekPlate,
+  frostBackgroundFamily,
+  isKyleePeekPlate,
+  kyleeFrostSurfaceForBehind,
+} from "./kyleeFrostLook";
+import {
   FROST_H,
   FROST_W,
   frostTextCanvasFont,
@@ -657,12 +664,28 @@ export function composeFrostFrame(
   behind.height = h;
   const bctx = behind.getContext("2d")!;
 
+  const matteNow = assets.mattes.get(0) ?? null;
   if (isSkeletonSource(knobs.behind.source)) {
     drawSkeletonPlate(bctx, assets, knobs, knobs.behind.source, w, h);
   } else if (knobs.behind.source === "ghost" && hasGhostSource(assets)) {
     bctx.drawImage(buildGhostPlate(assets, knobs.ghost, w, h), 0, 0);
+  } else if (
+    knobs.behind.source === "ascii" ||
+    knobs.behind.source === "color_bands"
+  ) {
+    bctx.drawImage(
+      buildKyleeBehindPlate(
+        assets.clean,
+        matteNow,
+        knobs.behind.source,
+        w,
+        h
+      ),
+      0,
+      0
+    );
   } else {
-    // clean, or ghost with no history yet → plate frame
+    // clean / scene, or ghost with no history yet → plate frame
     drawImageCover(bctx, assets.clean, w, h);
   }
 
@@ -682,9 +705,13 @@ export function composeFrostFrame(
   }
 
   // Color behind: frost blur/grain only — skip mono/desat so clean stays chromatic
-  const frostSurface = knobs.behind.color
+  const behindFamily = frostBackgroundFamily(knobs.behind.source);
+  let frostSurface = knobs.behind.color
     ? { ...knobs.surface, mono: false, desat: 0 }
     : knobs.surface;
+  if (knobs.behind.color) {
+    frostSurface = kyleeFrostSurfaceForBehind(behindFamily, frostSurface);
+  }
   const frost = frostFrom(behind, frostSurface, w, h);
   ctx.drawImage(frost, 0, 0);
 
@@ -706,6 +733,18 @@ export function composeFrostFrame(
         includeNow: false,
         includeStreak: false,
       });
+    } else if (isKyleePeekPlate(knobs.peek.source)) {
+      pctx.drawImage(
+        buildKyleePeekPlate(
+          assets.clean,
+          matteNow,
+          knobs.peek.source,
+          w,
+          h
+        ),
+        0,
+        0
+      );
     } else {
       drawImageCover(pctx, assets.clean, w, h);
     }
