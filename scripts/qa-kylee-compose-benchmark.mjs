@@ -4,6 +4,8 @@
  *   npx esbuild src/lib/frostLab/kyleeFrostLook.ts --bundle --format=esm --platform=browser \\
  *     --outfile=.tmp/qa/kylee-frost-look-bundle.js
  *   node scripts/qa-kylee-compose-benchmark.mjs
+ *
+ * Timings use Yoga 5 crest + RGBA matte, letterboxed to FROST 1080×1920 (same as composeFrost).
  */
 import { chromium } from "playwright";
 import { readFileSync } from "node:fs";

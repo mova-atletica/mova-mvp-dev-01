@@ -10,6 +10,8 @@ import { FROST_H, FROST_W } from "./types";
 
 const ASCII_RAMP = " .:-=+*#%@";
 const ASCII_CELL = 12;
+/** Classify/grade on a shorter buffer, then upsample onto the person matte (keeps full-res palette). */
+const KYLEE_GRADE_MAX_H = 480;
 
 const STYLIZED_BACKGROUNDS = new Set(["ascii", "bands"]);
 
@@ -109,7 +111,7 @@ function drawSourceToCanvas(
   const c = document.createElement("canvas");
   c.width = w;
   c.height = h;
-  const ctx = c.getContext("2d")!;
+  const ctx = c.getContext("2d", { willReadFrequently: true })!;
   ctx.drawImage(source, 0, 0, w, h);
   return c;
 }
@@ -884,6 +886,20 @@ function shiftHsvAt(
   data[p + 2] = b;
 }
 
+function shiftHsvSparse(
+  data: Uint8ClampedArray,
+  indices: number[],
+  amounts: Float32Array | number[],
+  hue: number,
+  satBoost: number
+) {
+  for (let k = 0; k < indices.length; k++) {
+    const a = clamp(amounts[k]!, 0, 1);
+    if (a <= 0) continue;
+    shiftHsvAt(data, indices[k]!, a, hue, satBoost);
+  }
+}
+
 function shiftHsvRegion(
   data: Uint8ClampedArray,
   amount: Float32Array,
@@ -917,16 +933,57 @@ function shiftHsvRegion(
   }
 }
 
+function recolorKeepLumaAt(
+  sr: number,
+  sg: number,
+  sb: number,
+  target: [number, number, number],
+  a: number
+): [number, number, number] {
+  if (a <= 0) return [sr, sg, sb];
+  let tgtY = luminance(target[0], target[1], target[2]);
+  tgtY = Math.max(1, tgtY);
+  const pixY = luminance(sr, sg, sb);
+  const paintedR = target[0] * (pixY / tgtY);
+  const paintedG = target[1] * (pixY / tgtY);
+  const paintedB = target[2] * (pixY / tgtY);
+  const mixedR = 0.12 * sr + 0.88 * paintedR;
+  const mixedG = 0.12 * sg + 0.88 * paintedG;
+  const mixedB = 0.12 * sb + 0.88 * paintedB;
+  return [
+    clamp(sr * (1 - a) + mixedR * a, 0, 255),
+    clamp(sg * (1 - a) + mixedG * a, 0, 255),
+    clamp(sb * (1 - a) + mixedB * a, 0, 255),
+  ];
+}
+
 function recolorKeepLuma(
   data: Uint8ClampedArray,
   target: [number, number, number],
   amount: Float32Array,
   w: number,
   h: number,
-  box?: RegionBox
+  box?: RegionBox,
+  indices?: number[]
 ) {
-  let tgtY = luminance(target[0], target[1], target[2]);
-  tgtY = Math.max(1, tgtY);
+  if (indices) {
+    for (const i of indices) {
+      const a = amount[i]!;
+      if (a <= 0) continue;
+      const p = i * 4;
+      const [r, g, b] = recolorKeepLumaAt(
+        data[p]!,
+        data[p + 1]!,
+        data[p + 2]!,
+        target,
+        a
+      );
+      data[p] = r;
+      data[p + 1] = g;
+      data[p + 2] = b;
+    }
+    return;
+  }
   const x0 = box?.x0 ?? 0;
   const y0 = box?.y0 ?? 0;
   const x1 = box?.x1 ?? w - 1;
@@ -935,22 +992,19 @@ function recolorKeepLuma(
     const row = y * w;
     for (let x = x0; x <= x1; x++) {
       const i = row + x;
-    const a = amount[i]!;
-    if (a <= 0) continue;
-    const p = i * 4;
-    const sr = data[p]!;
-    const sg = data[p + 1]!;
-    const sb = data[p + 2]!;
-    const y = luminance(sr, sg, sb);
-    const paintedR = target[0] * (y / tgtY);
-    const paintedG = target[1] * (y / tgtY);
-    const paintedB = target[2] * (y / tgtY);
-    const mixedR = 0.12 * sr + 0.88 * paintedR;
-    const mixedG = 0.12 * sg + 0.88 * paintedG;
-    const mixedB = 0.12 * sb + 0.88 * paintedB;
-    data[p] = clamp(sr * (1 - a) + mixedR * a, 0, 255);
-    data[p + 1] = clamp(sg * (1 - a) + mixedG * a, 0, 255);
-    data[p + 2] = clamp(sb * (1 - a) + mixedB * a, 0, 255);
+      const a = amount[i]!;
+      if (a <= 0) continue;
+      const p = i * 4;
+      const [r, g, b] = recolorKeepLumaAt(
+        data[p]!,
+        data[p + 1]!,
+        data[p + 2]!,
+        target,
+        a
+      );
+      data[p] = r;
+      data[p + 1] = g;
+      data[p + 2] = b;
     }
   }
 }
@@ -966,17 +1020,174 @@ function medianFromHist(hist: Int32Array, count: number) {
   return 255;
 }
 
-export function gradeBodyImageData(
+function halfDownsampleRgba(
+  src: Uint8ClampedArray,
+  w: number,
+  h: number
+): Uint8ClampedArray {
+  const nw = w >> 1;
+  const nh = h >> 1;
+  const out = new Uint8ClampedArray(nw * nh * 4);
+  for (let y = 0; y < nh; y++) {
+    for (let x = 0; x < nw; x++) {
+      let r = 0,
+        g = 0,
+        b = 0,
+        n = 0;
+      for (let dy = 0; dy < 2; dy++) {
+        for (let dx = 0; dx < 2; dx++) {
+          const yy = y * 2 + dy;
+          const xx = x * 2 + dx;
+          if (yy >= h || xx >= w) continue;
+          const p = (yy * w + xx) * 4;
+          r += src[p]!;
+          g += src[p + 1]!;
+          b += src[p + 2]!;
+          n++;
+        }
+      }
+      if (!n) n = 1;
+      const q = (y * nw + x) * 4;
+      out[q] = Math.round(r / n);
+      out[q + 1] = Math.round(g / n);
+      out[q + 2] = Math.round(b / n);
+      out[q + 3] = 255;
+    }
+  }
+  return out;
+}
+
+function halfDownsampleAlpha(
+  src: Float32Array,
+  w: number,
+  h: number
+): Float32Array {
+  const nw = w >> 1;
+  const nh = h >> 1;
+  const out = new Float32Array(nw * nh);
+  for (let y = 0; y < nh; y++) {
+    for (let x = 0; x < nw; x++) {
+      let s = 0,
+        n = 0;
+      for (let dy = 0; dy < 2; dy++) {
+        for (let dx = 0; dx < 2; dx++) {
+          const yy = y * 2 + dy;
+          const xx = x * 2 + dx;
+          if (yy >= h || xx >= w) continue;
+          s += src[yy * w + xx]!;
+          n++;
+        }
+      }
+      out[y * nw + x] = n ? s / n : 0;
+    }
+  }
+  return out;
+}
+
+function downsampleForGrade(
   data: Uint8ClampedArray,
   alpha: Float32Array,
   w: number,
   h: number,
-  palette: ScenePalette
-): void {
-  const personBool = boolFromAlpha(alpha, w, h, 0.28);
-  const personBox = regionForMask(personBool, w, h, 22);
-  const { skin, cloth, hair } = classifyRegions(data, alpha, w, h);
-  const fall = interiorFalloff(alpha, w, h, personBox);
+  maxH: number
+) {
+  let d = new Uint8ClampedArray(data);
+  let a = new Float32Array(alpha);
+  let cw = w;
+  let ch = h;
+  while (ch > maxH) {
+    d = halfDownsampleRgba(d, cw, ch);
+    a = halfDownsampleAlpha(a, cw, ch);
+    cw >>= 1;
+    ch >>= 1;
+  }
+  return { data: d, alpha: a, w: cw, h: ch };
+}
+
+function sampleNearestRgb(
+  src: Uint8ClampedArray,
+  w: number,
+  h: number,
+  fx: number,
+  fy: number
+): [number, number, number] {
+  const x = clamp(Math.round(fx), 0, w - 1);
+  const y = clamp(Math.round(fy), 0, h - 1);
+  const p = (y * w + x) * 4;
+  return [src[p]!, src[p + 1]!, src[p + 2]!];
+}
+
+function sampleBilinearRgb(
+  src: Uint8ClampedArray,
+  w: number,
+  h: number,
+  fx: number,
+  fy: number
+): [number, number, number] {
+  const x0 = clamp(Math.floor(fx), 0, w - 1);
+  const y0 = clamp(Math.floor(fy), 0, h - 1);
+  const x1 = clamp(x0 + 1, 0, w - 1);
+  const y1 = clamp(y0 + 1, 0, h - 1);
+  const tx = fx - x0;
+  const ty = fy - y0;
+  const read = (x: number, y: number) => {
+    const p = (y * w + x) * 4;
+    return [src[p]!, src[p + 1]!, src[p + 2]!] as const;
+  };
+  const c00 = read(x0, y0);
+  const c10 = read(x1, y0);
+  const c01 = read(x0, y1);
+  const c11 = read(x1, y1);
+  const lerp = (a: number, b: number, t: number) => a + (b - a) * t;
+  const r =
+    lerp(lerp(c00[0], c10[0], tx), lerp(c01[0], c11[0], tx), ty);
+  const g =
+    lerp(lerp(c00[1], c10[1], tx), lerp(c01[1], c11[1], tx), ty);
+  const b =
+    lerp(lerp(c00[2], c10[2], tx), lerp(c01[2], c11[2], tx), ty);
+  return [r, g, b];
+}
+
+function upsampleMaskBilinear(
+  src: Float32Array,
+  sw: number,
+  sh: number,
+  dw: number,
+  dh: number
+): Float32Array {
+  const out = new Float32Array(dw * dh);
+  for (let y = 0; y < dh; y++) {
+    const sy = ((y + 0.5) * sh) / dh - 0.5;
+    const y0 = clamp(Math.floor(sy), 0, sh - 1);
+    const y1 = clamp(y0 + 1, 0, sh - 1);
+    const ty = sy - y0;
+    const row = y * dw;
+    for (let x = 0; x < dw; x++) {
+      const sx = ((x + 0.5) * sw) / dw - 0.5;
+      const x0 = clamp(Math.floor(sx), 0, sw - 1);
+      const x1 = clamp(x0 + 1, 0, sw - 1);
+      const tx = sx - x0;
+      const v00 = src[y0 * sw + x0]!;
+      const v10 = src[y0 * sw + x1]!;
+      const v01 = src[y1 * sw + x0]!;
+      const v11 = src[y1 * sw + x1]!;
+      const top = v00 + (v10 - v00) * tx;
+      const bot = v01 + (v11 - v01) * tx;
+      out[row + x] = top + (bot - top) * ty;
+    }
+  }
+  return out;
+}
+
+function coralClothTargets(
+  data: Uint8ClampedArray,
+  alpha: Float32Array,
+  w: number,
+  h: number,
+  palette: ScenePalette,
+  skin: Float32Array,
+  cloth: Float32Array
+): { coral: [number, number, number]; clothTgt: [number, number, number] } {
   const rHist = new Int32Array(256);
   const gHist = new Int32Array(256);
   const bHist = new Int32Array(256);
@@ -1018,45 +1229,169 @@ export function gradeBodyImageData(
       0.35 * medianFromHist(cbHist, clothN) + 0.65 * clothTgt[2],
     ];
   }
+  return { coral, clothTgt };
+}
+
+type ClassifyRegions = {
+  skin: Float32Array;
+  cloth: Float32Array;
+  hair: Float32Array;
+};
+
+function upsampleRegions(
+  regions: ClassifyRegions,
+  sw: number,
+  sh: number,
+  dw: number,
+  dh: number
+): ClassifyRegions {
+  return {
+    skin: upsampleMaskBilinear(regions.skin, sw, sh, dw, dh),
+    cloth: upsampleMaskBilinear(regions.cloth, sw, sh, dw, dh),
+    hair: upsampleMaskBilinear(regions.hair, sw, sh, dw, dh),
+  };
+}
+
+export function gradeBodyImageData(
+  data: Uint8ClampedArray,
+  alpha: Float32Array,
+  w: number,
+  h: number,
+  palette: ScenePalette
+): void {
+  const orig = new Uint8ClampedArray(data);
+  if (h > KYLEE_GRADE_MAX_H) {
+    const small = downsampleForGrade(orig, alpha, w, h, KYLEE_GRADE_MAX_H);
+    const regionsSmall = classifyRegions(
+      small.data,
+      small.alpha,
+      small.w,
+      small.h
+    );
+    const regionsFull = upsampleRegions(
+      regionsSmall,
+      small.w,
+      small.h,
+      w,
+      h
+    );
+    const { coral, clothTgt } = coralClothTargets(
+      orig,
+      alpha,
+      w,
+      h,
+      palette,
+      regionsFull.skin,
+      regionsFull.cloth
+    );
+    const pal2: ScenePalette = { ...palette, coral, cloth: clothTgt };
+    gradeBodyHsvPlate(
+      small.data,
+      small.alpha,
+      small.w,
+      small.h,
+      pal2,
+      regionsSmall,
+      true,
+      true
+    );
+    gradeBodyPaintBlendFromSmall(
+      data,
+      orig,
+      alpha,
+      w,
+      h,
+      small.data,
+      small.w,
+      small.h,
+      regionsFull,
+      coral,
+      clothTgt
+    );
+    return;
+  }
+  const graded = gradeBodyHsvPlate(orig, alpha, w, h, palette);
+  gradeBodyPaintBlend(
+    data,
+    orig,
+    alpha,
+    w,
+    h,
+    graded,
+    undefined,
+    undefined,
+    undefined,
+    palette
+  );
+}
+
+function gradeBodyHsvPlate(
+  source: Uint8ClampedArray,
+  alpha: Float32Array,
+  w: number,
+  h: number,
+  palette: ScenePalette,
+  regionsPre?: ClassifyRegions,
+  targetsFromPalette = false,
+  mutateSource = false
+): Uint8ClampedArray {
+  const personBool = boolFromAlpha(alpha, w, h, 0.28);
+  const personBox = regionForMask(personBool, w, h, 22);
+  const { skin, cloth, hair } =
+    regionsPre ?? classifyRegions(source, alpha, w, h);
+  const fall = interiorFalloff(alpha, w, h, personBox);
+  let coral: [number, number, number];
+  let clothTgt: [number, number, number];
+  if (targetsFromPalette) {
+    coral = [...palette.coral] as [number, number, number];
+    clothTgt = [...palette.cloth] as [number, number, number];
+  } else {
+    const t = coralClothTargets(source, alpha, w, h, palette, skin, cloth);
+    coral = t.coral;
+    clothTgt = t.clothTgt;
+  }
   const coralHsv = rgbToHsv(coral[0], coral[1], coral[2]);
   const clothHsv = rgbToHsv(clothTgt[0], clothTgt[1], clothTgt[2]);
   const skinHue = coralHsv[1] > 40 ? coralHsv[0] : 8;
   const clothHue =
     clothHsv[0] >= 80 && clothHsv[0] <= 120 ? clothHsv[0] : 96;
 
-  const skinAmt = new Float32Array(w * h);
-  const clothAmt = new Float32Array(w * h);
-  const skinShift = new Float32Array(w * h);
-  const clothShift = new Float32Array(w * h);
-  const skinPaintAmt = new Float32Array(w * h);
-  const clothPaintAmt = new Float32Array(w * h);
   const paintIdx: number[] = [];
+  const skinHsvIdx: number[] = [];
+  const skinHsvAmt: number[] = [];
+  const clothHsvIdx: number[] = [];
+  const clothHsvAmt: number[] = [];
+  const clothAmtAt: number[] = [];
   for (let y = personBox.y0; y <= personBox.y1; y++) {
     const row = y * w;
     for (let x = personBox.x0; x <= personBox.x1; x++) {
       const i = row + x;
-      skinAmt[i] = skin[i]! * fall[i]!;
-      clothAmt[i] = cloth[i]! * fall[i]!;
-      skinShift[i] = skinAmt[i]! * 0.96;
-      clothShift[i] = clothAmt[i]! * 0.94;
-      skinPaintAmt[i] = skinAmt[i]! * 0.78;
-      clothPaintAmt[i] = clothAmt[i]! * 0.68;
-      if (skinAmt[i]! > 0.01 || clothAmt[i]! > 0.01) paintIdx.push(i);
+      const sk = skin[i]! * fall[i]!;
+      const cl = cloth[i]! * fall[i]!;
+      if (sk <= 0.01 && cl <= 0.01) continue;
+      paintIdx.push(i);
+      const ss = sk * 0.96;
+      if (ss > 0.01) {
+        skinHsvIdx.push(i);
+        skinHsvAmt.push(ss);
+      }
+      const cs = cl * 0.94;
+      if (cs > 0.01) {
+        clothHsvIdx.push(i);
+        clothHsvAmt.push(cs);
+        clothAmtAt.push(cl);
+      }
     }
   }
-  const skinHsvIdx: number[] = [];
-  const clothHsvIdx: number[] = [];
   const hairHsvIdx: number[] = [];
-  for (const i of paintIdx) {
-    if (skinShift[i]! > 0.01) skinHsvIdx.push(i);
-    if (clothShift[i]! > 0.01) clothHsvIdx.push(i);
-  }
+  const hairHsvAmt: number[] = [];
 
-  const graded = new Uint8ClampedArray(data);
-  shiftHsvRegion(graded, skinShift, skinHue, 1.68, w, h, personBox, skinHsvIdx);
-  shiftHsvRegion(graded, clothShift, clothHue, 1.48, w, h, personBox, clothHsvIdx);
-  for (const i of clothHsvIdx) {
-    const clothA = clamp(clothAmt[i]! * 0.96, 0, 1);
+  const graded = mutateSource ? source : new Uint8ClampedArray(source);
+  shiftHsvSparse(graded, skinHsvIdx, skinHsvAmt, skinHue, 1.68);
+  shiftHsvSparse(graded, clothHsvIdx, clothHsvAmt, clothHue, 1.48);
+  for (let k = 0; k < clothHsvIdx.length; k++) {
+    const i = clothHsvIdx[k]!;
+    const clothA = clamp(clothAmtAt[k]! * 0.96, 0, 1);
     if (clothA <= 0) continue;
     const p = i * 4;
     let [hh, ss, vv] = rgbToHsv(graded[p]!, graded[p + 1]!, graded[p + 2]!);
@@ -1067,36 +1402,138 @@ export function gradeBodyImageData(
     graded[p + 1] = g;
     graded[p + 2] = b;
   }
-  const hairAmt = new Float32Array(w * h);
   for (const i of paintIdx) {
     const hAmt = hair[i]! * fall[i]! * 0.34;
     if (hAmt <= 0.01) continue;
-    hairAmt[i] = hAmt;
     hairHsvIdx.push(i);
+    hairHsvAmt.push(hAmt);
   }
-  shiftHsvRegion(graded, hairAmt, 110, 1.12, w, h, personBox, hairHsvIdx);
+  shiftHsvSparse(graded, hairHsvIdx, hairHsvAmt, 110, 1.12);
+  return graded;
+}
 
-  const painted = new Uint8ClampedArray(data);
-  recolorKeepLuma(painted, coral, skinPaintAmt, w, h, personBox);
-  recolorKeepLuma(painted, clothTgt, clothPaintAmt, w, h, personBox);
+function gradeBodyPaintBlendFromSmall(
+  out: Uint8ClampedArray,
+  orig: Uint8ClampedArray,
+  alpha: Float32Array,
+  w: number,
+  h: number,
+  gradedSmall: Uint8ClampedArray,
+  sw: number,
+  sh: number,
+  regions: ClassifyRegions,
+  coral: [number, number, number],
+  clothTgt: [number, number, number]
+): void {
+  const personBool = boolFromAlpha(alpha, w, h, 0.28);
+  const personBox = regionForMask(personBool, w, h, 22);
+  const { skin, cloth } = regions;
+  const fall = interiorFalloff(alpha, w, h, personBox);
+  const dh = h;
+  const dw = w;
+  for (let y = personBox.y0; y <= personBox.y1; y++) {
+    const sy = ((y + 0.5) * sh) / dh - 0.5;
+    const row = y * w;
+    for (let x = personBox.x0; x <= personBox.x1; x++) {
+      const i = row + x;
+      const sk = skin[i]! * fall[i]!;
+      const cl = cloth[i]! * fall[i]!;
+      if (sk <= 0.01 && cl <= 0.01) continue;
+      const person = clamp(alpha[i]!, 0, 1);
+      if (person <= 0) continue;
+      const sx = ((x + 0.5) * sw) / dw - 0.5;
+      const [gr, gg, gb] = sampleNearestRgb(gradedSmall, sw, sh, sx, sy);
+      const mix = clamp(sk + cl, 0, 1) * 0.52;
+      const p = i * 4;
+      let [pr, pg, pb] = [
+        orig[p]!,
+        orig[p + 1]!,
+        orig[p + 2]!,
+      ] as [number, number, number];
+      const skinA = sk * 0.78;
+      if (skinA > 0) [pr, pg, pb] = recolorKeepLumaAt(pr, pg, pb, coral, skinA);
+      const clothA = cl * 0.68;
+      if (clothA > 0) {
+        [pr, pg, pb] = recolorKeepLumaAt(pr, pg, pb, clothTgt, clothA);
+      }
+      const outR = gr * (1 - mix) + pr * mix;
+      const outG = gg * (1 - mix) + pg * mix;
+      const outB = gb * (1 - mix) + pb * mix;
+      out[p] = clamp(out[p]! * (1 - person) + outR * person, 0, 255);
+      out[p + 1] = clamp(out[p + 1]! * (1 - person) + outG * person, 0, 255);
+      out[p + 2] = clamp(out[p + 2]! * (1 - person) + outB * person, 0, 255);
+    }
+  }
+}
 
-  for (const i of paintIdx) {
-    const mix = clamp(skinAmt[i]! + clothAmt[i]!, 0, 1) * 0.52;
-    const person = clamp(alpha[i]!, 0, 1);
-    if (person <= 0) continue;
-    const p = i * 4;
-    const gr = graded[p]!;
-    const gg = graded[p + 1]!;
-    const gb = graded[p + 2]!;
-    const pr = painted[p]!;
-    const pg = painted[p + 1]!;
-    const pb = painted[p + 2]!;
-    const outR = gr * (1 - mix) + pr * mix;
-    const outG = gg * (1 - mix) + pg * mix;
-    const outB = gb * (1 - mix) + pb * mix;
-    data[p] = clamp(data[p]! * (1 - person) + outR * person, 0, 255);
-    data[p + 1] = clamp(data[p + 1]! * (1 - person) + outG * person, 0, 255);
-    data[p + 2] = clamp(data[p + 2]! * (1 - person) + outB * person, 0, 255);
+function gradeBodyPaintBlend(
+  out: Uint8ClampedArray,
+  orig: Uint8ClampedArray,
+  alpha: Float32Array,
+  w: number,
+  h: number,
+  graded: Uint8ClampedArray,
+  regionsPre?: ClassifyRegions,
+  coralPre?: [number, number, number],
+  clothPre?: [number, number, number],
+  palette?: ScenePalette
+): void {
+  const personBool = boolFromAlpha(alpha, w, h, 0.28);
+  const personBox = regionForMask(personBool, w, h, 22);
+  const { skin, cloth } =
+    regionsPre ?? classifyRegions(orig, alpha, w, h);
+  const fall = interiorFalloff(alpha, w, h, personBox);
+  let coral: [number, number, number];
+  let clothTgt: [number, number, number];
+  if (coralPre && clothPre) {
+    coral = coralPre;
+    clothTgt = clothPre;
+  } else {
+    const t = coralClothTargets(
+      orig,
+      alpha,
+      w,
+      h,
+      palette!,
+      skin,
+      cloth
+    );
+    coral = t.coral;
+    clothTgt = t.clothTgt;
+  }
+
+  for (let y = personBox.y0; y <= personBox.y1; y++) {
+    const row = y * w;
+    for (let x = personBox.x0; x <= personBox.x1; x++) {
+      const i = row + x;
+      const sk = skin[i]! * fall[i]!;
+      const cl = cloth[i]! * fall[i]!;
+      if (sk <= 0.01 && cl <= 0.01) continue;
+      const mix = clamp(sk + cl, 0, 1) * 0.52;
+      const person = clamp(alpha[i]!, 0, 1);
+      if (person <= 0) continue;
+      const p = i * 4;
+      const gr = graded[p]!;
+      const gg = graded[p + 1]!;
+      const gb = graded[p + 2]!;
+      let [pr, pg, pb] = [
+        orig[p]!,
+        orig[p + 1]!,
+        orig[p + 2]!,
+      ] as [number, number, number];
+      const skinA = sk * 0.78;
+      if (skinA > 0) [pr, pg, pb] = recolorKeepLumaAt(pr, pg, pb, coral, skinA);
+      const clothA = cl * 0.68;
+      if (clothA > 0) {
+        [pr, pg, pb] = recolorKeepLumaAt(pr, pg, pb, clothTgt, clothA);
+      }
+      const outR = gr * (1 - mix) + pr * mix;
+      const outG = gg * (1 - mix) + pg * mix;
+      const outB = gb * (1 - mix) + pb * mix;
+      out[p] = clamp(out[p]! * (1 - person) + outR * person, 0, 255);
+      out[p + 1] = clamp(out[p + 1]! * (1 - person) + outG * person, 0, 255);
+      out[p + 2] = clamp(out[p + 2]! * (1 - person) + outB * person, 0, 255);
+    }
   }
 }
 
