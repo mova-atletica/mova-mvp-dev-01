@@ -5,6 +5,17 @@ Frosted behind plate, sharp rectangular peek. Inside keeps the body in the
 window. Outside lets the person matte spill past an open edge. Cross leaves
 the body mostly in the frost, sharp only where the window cuts it.
 No skeleton and no frost warm wash.
+
+Background rule: a natural outdoor scene may be both the peek background and
+the frost. A stylized background must not match. ASCII peek cannot sit on
+ASCII frost, and color-band peek cannot sit on color-band frost. An ASCII peek
+may sit on the frosted natural scene or on color bands. A scene peek may sit
+on ASCII frost or color-band frost. Body grade and ghost mattes do not count
+as a different background.
+
+Recipe note, not rendered in this pass: a later cut can start on the full
+frost and animate the peek window in, landing on a frame like the Yoga 5 back
+low window (`kylee-yoga-5-back_medium_low_outside_scene-ghosts.jpg`).
 """
 
 from __future__ import annotations
@@ -18,6 +29,7 @@ import numpy as np
 from render_stills import (
     GHOST_LAGS_SEC,
     ascii_background,
+    color_band_background,
     composite,
     ghost_layer,
     grade_body,
@@ -25,6 +37,9 @@ from render_stills import (
     save_rgb,
     scene_palette,
 )
+
+# Natural scene may match itself. These stylized families may not.
+STYLIZED_BACKGROUNDS = frozenset({"ascii", "bands"})
 
 WORK = Path(".tmp/kylee-stills-work")
 OUT = Path(".tmp/kylee-frost-stills/peek")
@@ -35,6 +50,32 @@ CLIPS = (
     "kylee-yoga-inversion-2",
     "kylee-yoga-5-back",
 )
+
+
+def background_family(name: str) -> str:
+    """Peek and frost names share a family when their background treatment matches."""
+    key = name.lower().replace("_", "-")
+    if key.startswith("ascii") or key == "ascii":
+        return "ascii"
+    if key.startswith("bands") or key.startswith("color-band") or key == "bands":
+        return "bands"
+    if key.startswith("scene") or key == "scene":
+        return "scene"
+    raise ValueError(f"unknown background family for {name!r}")
+
+
+def assert_background_pairing(peek: str, behind: str) -> None:
+    """Refuse a stylized peek background that matches the frosted field.
+
+    Natural scene on natural scene frost is allowed. Body grade and ghosts
+    are ignored because they do not change the background family.
+    """
+    peek_family = background_family(peek)
+    behind_family = background_family(behind)
+    if peek_family in STYLIZED_BACKGROUNDS and peek_family == behind_family:
+        raise ValueError(
+            f"stylized peek background {peek!r} cannot sit on matching frost {behind!r}"
+        )
 
 
 def frost_color(rgb: np.ndarray, blur: float = 26.0, grain: float = 8.0) -> np.ndarray:
@@ -168,6 +209,7 @@ def load_clip(slug: str) -> dict:
     palette = scene_palette(src, alpha)
     graded = grade_body(src, alpha, palette)
     ascii_bg = ascii_background(src)
+    bands_bg = color_band_background(src.shape[0], src.shape[1], palette)
     ghosts_scene = src.copy()
     ghosts = []
     for i, _lag in enumerate(GHOST_LAGS_SEC):
@@ -180,6 +222,8 @@ def load_clip(slug: str) -> dict:
     scene_graded = composite(src, graded, alpha)
     ascii_clean = composite(ascii_bg, src, alpha)
     ascii_graded = composite(ascii_bg, graded, alpha)
+    bands_clean = composite(bands_bg, src, alpha)
+    bands_graded = composite(bands_bg, graded, alpha)
     scene_ghosts = composite(ghosts_scene, graded, alpha)
     return {
         "src": src,
@@ -191,10 +235,13 @@ def load_clip(slug: str) -> dict:
             "scene-ghosts": scene_ghosts,
             "ascii-clean": ascii_clean,
             "ascii-graded": ascii_graded,
+            "bands-clean": bands_clean,
+            "bands-graded": bands_graded,
         },
         "behind": {
             "scene": src,
             "ascii": ascii_bg,
+            "bands": bands_bg,
         },
     }
 
@@ -235,27 +282,40 @@ def shots_for(slug: str, alpha: np.ndarray) -> list[dict]:
     if slug == "kylee-yoga-inversion-01":
         return [
             {"size": "large", "loc": "center", "mode": "inside", "win": large, "behind": "scene", "peek": "scene-clean", "edges": ()},
-            {"size": "large", "loc": "center", "mode": "inside", "win": large, "behind": "ascii", "peek": "ascii-graded", "edges": ()},
+            {"size": "large", "loc": "center", "mode": "inside", "win": large, "behind": "scene", "peek": "ascii-graded", "edges": ()},
             {"size": "medium", "loc": "center", "mode": "inside", "win": medium, "behind": "scene", "peek": "scene-graded", "edges": ()},
             {"size": "medium", "loc": "high", "mode": "outside", "win": high, "behind": "scene", "peek": "scene-clean", "edges": ("bottom",)},
-            {"size": "medium", "loc": "low", "mode": "outside", "win": low, "behind": "ascii", "peek": "ascii-graded", "edges": ("top",)},
+            {"size": "medium", "loc": "low", "mode": "outside", "win": low, "behind": "scene", "peek": "ascii-graded", "edges": ("top",)},
             {"size": "medium", "loc": "left", "mode": "outside", "win": left, "behind": "scene", "peek": "scene-ghosts", "edges": ("left",)},
-            {"size": "small", "loc": "high", "mode": "outside", "win": small_high, "behind": "ascii", "peek": "ascii-clean", "edges": ("bottom",)},
+            {"size": "small", "loc": "high", "mode": "outside", "win": small_high, "behind": "scene", "peek": "ascii-clean", "edges": ("bottom",)},
             {"size": "small", "loc": "right", "mode": "outside", "win": cross_right, "behind": "scene", "peek": "scene-clean", "edges": ()},
             {"size": "large", "loc": "right", "mode": "outside", "win": large_right, "behind": "scene", "peek": "scene-ghosts", "edges": ("left",)},
+            # Color-block pairings. Scene on bands, bands on scene, bands on ASCII.
+            {"size": "medium", "loc": "high", "mode": "outside", "win": high, "behind": "bands", "peek": "scene-clean", "edges": ("bottom",)},
+            {"size": "large", "loc": "center", "mode": "inside", "win": large, "behind": "scene", "peek": "bands-graded", "edges": ()},
+            {"size": "small", "loc": "right", "mode": "outside", "win": cross_right, "behind": "ascii", "peek": "bands-clean", "edges": ()},
+            {"size": "medium", "loc": "low", "mode": "outside", "win": low, "behind": "bands", "peek": "ascii-graded", "edges": ("top",)},
         ]
     if slug == "kylee-yoga-inversion-2":
         return [
             {"size": "large", "loc": "center", "mode": "inside", "win": large, "behind": "scene", "peek": "scene-graded", "edges": ()},
             {"size": "medium", "loc": "left", "mode": "outside", "win": left, "behind": "scene", "peek": "scene-ghosts", "edges": ("left",)},
-            {"size": "small", "loc": "high", "mode": "outside", "win": small_high, "behind": "ascii", "peek": "ascii-graded", "edges": ("bottom",)},
+            {"size": "small", "loc": "high", "mode": "outside", "win": small_high, "behind": "scene", "peek": "ascii-graded", "edges": ("bottom",)},
             {"size": "small", "loc": "right", "mode": "outside", "win": cross_right, "behind": "scene", "peek": "scene-clean", "edges": ()},
+            {"size": "large", "loc": "center", "mode": "inside", "win": large, "behind": "scene", "peek": "bands-graded", "edges": ()},
+            {"size": "medium", "loc": "left", "mode": "outside", "win": left, "behind": "bands", "peek": "scene-ghosts", "edges": ("left",)},
+            {"size": "small", "loc": "high", "mode": "outside", "win": small_high, "behind": "ascii", "peek": "bands-graded", "edges": ("bottom",)},
+            {"size": "small", "loc": "right", "mode": "outside", "win": cross_right, "behind": "bands", "peek": "ascii-clean", "edges": ()},
         ]
     return [
-        {"size": "large", "loc": "center", "mode": "inside", "win": large, "behind": "ascii", "peek": "ascii-graded", "edges": ()},
+        {"size": "large", "loc": "center", "mode": "inside", "win": large, "behind": "scene", "peek": "ascii-graded", "edges": ()},
         {"size": "medium", "loc": "low", "mode": "outside", "win": low, "behind": "scene", "peek": "scene-ghosts", "edges": ("top",)},
         {"size": "medium", "loc": "right", "mode": "outside", "win": right, "behind": "scene", "peek": "scene-clean", "edges": ("left",)},
-        {"size": "small", "loc": "left", "mode": "outside", "win": cross, "behind": "ascii", "peek": "ascii-clean", "edges": ()},
+        {"size": "small", "loc": "left", "mode": "outside", "win": cross, "behind": "scene", "peek": "ascii-clean", "edges": ()},
+        {"size": "large", "loc": "center", "mode": "inside", "win": large, "behind": "scene", "peek": "bands-graded", "edges": ()},
+        {"size": "medium", "loc": "right", "mode": "outside", "win": right, "behind": "bands", "peek": "scene-clean", "edges": ("left",)},
+        {"size": "small", "loc": "left", "mode": "outside", "win": cross, "behind": "ascii", "peek": "bands-clean", "edges": ()},
+        {"size": "medium", "loc": "low", "mode": "outside", "win": low, "behind": "bands", "peek": "ascii-graded", "edges": ("top",)},
     ]
 
 
@@ -274,58 +334,81 @@ def window_hits_body(alpha: np.ndarray, rect: tuple[int, int, int, int]) -> bool
     return bool((alpha[y0:y1, x0:x1] > 0.45).any())
 
 
+def still_name(slug: str, shot: dict) -> str:
+    """Name the pairing. Scene-on-scene keeps the earlier review filename."""
+    base = f"{slug}_{shot['size']}_{shot['loc']}_{shot['mode']}"
+    if background_family(shot["peek"]) == "scene" and shot["behind"] == "scene":
+        return f"{base}_{shot['peek']}.jpg"
+    return f"{base}_peek-{shot['peek']}_on_{shot['behind']}-frost.jpg"
+
+
+def render_shot(clip: dict, slug: str, shot: dict) -> dict:
+    assert_background_pairing(shot["peek"], shot["behind"])
+    alpha = clip["alpha"]
+    h, w = alpha.shape
+    rect = rect_px(w, h, *shot["win"])
+    spill = shot["mode"] == "outside" and bool(shot["edges"])
+    behind_family = background_family(shot["behind"])
+    bleed_px = bleed_reach(alpha, rect, shot["edges"]) if spill else 0
+    if behind_family == "ascii":
+        blur, grain = 5.5, 3.0
+    elif behind_family == "bands":
+        # Keep the horizontal blocks readable after frost.
+        blur, grain = 8.0, 4.0
+    else:
+        blur, grain = 26.0, 8.0
+    image = compose_peek(
+        clip["behind"][shot["behind"]],
+        clip["plates"][shot["peek"]],
+        alpha,
+        rect,
+        shot["edges"],
+        bleed_px,
+        spill,
+        blur=blur,
+        grain=grain,
+    )
+    outside = matte_outside_frac(alpha, rect)
+    name = still_name(slug, shot)
+    dest = OUT / name
+    save_rgb(dest, image)
+    row = {
+        "path": str(dest),
+        "clip": slug,
+        "size": shot["size"],
+        "location": shot["loc"],
+        "mode": shot["mode"],
+        "behind": shot["behind"],
+        "peek": shot["peek"],
+        "bleed": list(shot["edges"]),
+        "bleed_px": bleed_px,
+        "window": [round(v, 3) for v in shot["win"]],
+        "matte_outside": round(outside, 3),
+        "window_hits_body": window_hits_body(alpha, rect),
+    }
+    print(
+        f"{name} outside={outside:.3f} hit={row['window_hits_body']} bleed={bleed_px}",
+        flush=True,
+    )
+    return row
+
+
 def main() -> None:
     OUT.mkdir(parents=True, exist_ok=True)
-    for old in OUT.glob("*.jpg"):
-        old.unlink()
     manifest = []
+    keep_names = set()
     for slug in CLIPS:
         clip = load_clip(slug)
         alpha = clip["alpha"]
-        h, w = alpha.shape
         for shot in shots_for(slug, alpha):
-            rect = rect_px(w, h, *shot["win"])
-            spill = shot["mode"] == "outside" and bool(shot["edges"])
-            ascii_behind = shot["behind"] == "ascii"
-            bleed_px = bleed_reach(alpha, rect, shot["edges"]) if spill else 0
-            image = compose_peek(
-                clip["behind"][shot["behind"]],
-                clip["plates"][shot["peek"]],
-                alpha,
-                rect,
-                shot["edges"],
-                bleed_px,
-                spill,
-                blur=5.5 if ascii_behind else 26.0,
-                grain=3.0 if ascii_behind else 8.0,
-            )
-            outside = matte_outside_frac(alpha, rect)
-            name = (
-                f"{slug}_{shot['size']}_{shot['loc']}_{shot['mode']}"
-                f"_{shot['peek']}.jpg"
-            )
-            dest = OUT / name
-            save_rgb(dest, image)
-            manifest.append(
-                {
-                    "path": str(dest),
-                    "clip": slug,
-                    "size": shot["size"],
-                    "location": shot["loc"],
-                    "mode": shot["mode"],
-                    "behind": shot["behind"],
-                    "peek": shot["peek"],
-                    "bleed": list(shot["edges"]),
-                    "bleed_px": bleed_px,
-                    "window": [round(v, 3) for v in shot["win"]],
-                    "matte_outside": round(outside, 3),
-                    "window_hits_body": window_hits_body(alpha, rect),
-                }
-            )
-            print(
-                f"{name} outside={outside:.3f} hit={window_hits_body(alpha, rect)} bleed={bleed_px}",
-                flush=True,
-            )
+            assert_background_pairing(shot["peek"], shot["behind"])
+            row = render_shot(clip, slug, shot)
+            keep_names.add(Path(row["path"]).name)
+            manifest.append(row)
+    for stale in OUT.glob("*.jpg"):
+        if stale.name not in keep_names:
+            stale.unlink()
+            print(f"removed stale {stale.name}", flush=True)
     (OUT / "manifest.json").write_text(json.dumps(manifest, indent=2), encoding="utf-8")
     print(f"wrote {len(manifest)} peek stills to {OUT}")
 

@@ -165,31 +165,46 @@ def scene_palette(rgb: np.ndarray, alpha: np.ndarray) -> dict[str, np.ndarray]:
 
 
 def classify_regions(rgb: np.ndarray, alpha: np.ndarray) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
-    """Skin / clothing / hair masks inside the person matte."""
+    """Skin / clothing / hair masks inside the person matte.
+
+    Skin is the leftover person after kit and hair are removed, so shadowed
+    arms, thin limbs, hands, shoulders, and feet stay in the coral grade.
+    Kit is detected on its own: pale fabric, blue fabric, and dark shorts.
+    """
     hsv = cv2.cvtColor(rgb, cv2.COLOR_RGB2HSV)
     ycrcb = cv2.cvtColor(rgb, cv2.COLOR_RGB2YCrCb)
-    h = hsv[..., 0].astype(np.float32)
     s = hsv[..., 1].astype(np.float32)
     v = hsv[..., 2].astype(np.float32)
     cr = ycrcb[..., 1].astype(np.float32)
-    cb = ycrcb[..., 2].astype(np.float32)
-    person = alpha > 0.35
+    # Include the matte fringe so thin wrists and fingers are not dropped.
+    person = alpha > 0.28
     r = rgb[..., 0].astype(np.float32)
-    gch = rgb[..., 1].astype(np.float32)
     bch = rgb[..., 2].astype(np.float32)
-    # Pale kit can sit on a magenta hue with low saturation; require a real
-    # red-over-blue skin gap so white/pink fabric stays clothing.
-    skin_gap = (r > gch + 4) & (r > bch + 10)
-    # Cream and blush kit is bright and only mildly saturated. Skin keeps
-    # more chroma, so pale fabric stays in the clothing mask.
-    pale_fabric = (v > 168) & (s < 78)
-    skin_hsv = skin_gap & (s > 48) & (s < 200) & (v > 48) & (v < 236) & ~pale_fabric
-    skin_ycc = skin_gap & (cr > 136) & (cr < 178) & (cb > 90) & (cb < 136) & (s > 46) & (v > 48) & (v < 236) & ~pale_fabric
-    skin = person & (skin_hsv | skin_ycc)
-    # Dark shorts are clothing, not hair. Hair is the dark mass near the head.
-    dark = person & (v < 62) & ~skin
+
+    def grow(seed: np.ndarray, allow: np.ndarray, iters: int) -> np.ndarray:
+        cur = seed.astype(np.uint8)
+        allow_u8 = allow.astype(np.uint8)
+        kernel = np.ones((3, 3), np.uint8)
+        for _ in range(iters):
+            nxt = cv2.dilate(cur, kernel) & allow_u8
+            if np.array_equal(nxt, cur):
+                break
+            cur = nxt
+        return cur.astype(bool)
+
+    # Blue kit sits well below skin Cr. Shadowed skin can lean slightly cool
+    # without crossing this gap.
+    blue_seed = person & (bch > r + 16) & (cr < 130) & (s > 36)
+    blue_kit = grow(blue_seed, person & (bch > r + 10) & (cr < 132) & (s > 28), 10)
+    # Pale kit is bright and low-chroma. Grow from a strict seed into the
+    # shadowed folds of a white bra or waistband. Bright skin keeps higher Cr.
+    pale_seed = person & (v > 146) & (s < 50) & (cr < 141)
+    pale_kit = grow(pale_seed, person & (v > 112) & (s < 68) & (cr < 144), 20)
+    dark_mass = person & (v < 58)
+
     hair = np.zeros_like(person)
-    ys, xs = np.where(person)
+    head_zone = np.zeros_like(person)
+    ys, _xs = np.where(person)
     if len(ys):
         y_top, y_bot = int(ys.min()), int(ys.max())
         body_h = max(1, y_bot - y_top)
@@ -198,22 +213,37 @@ def classify_regions(rgb: np.ndarray, alpha: np.ndarray) -> tuple[np.ndarray, np
         lower[y_top + int(0.62 * body_h) :, :] = True
         upper = np.zeros_like(person)
         upper[: y_top + int(0.38 * body_h), :] = True
-        head_zone = lower if (dark & lower).sum() >= (dark & upper).sum() else upper
-        hair = dark & head_zone
-    cloth = person & ~skin & ~hair
-    # Speckles of misclassified skin on pale kit read as orange holes.
-    skin_u8 = skin.astype(np.uint8)
+        head_zone = lower if (dark_mass & lower).sum() >= (dark_mass & upper).sum() else upper
+        hair_seed = dark_mass & head_zone
+        # Grow a ponytail from the head mass. Hair Cr stays near 125; shadowed
+        # hands sit higher, so they do not join the hair mask.
+        hair = grow(hair_seed, person & head_zone & (v < 64) & (cr < 131), 12)
+
+    # Hands, feet, and the outer arms sit at the ends of the matte. Kit lives
+    # on the torso, so pale finger highlights and shadowed wrists stay skin.
+    extremity = np.zeros_like(person)
+    if len(ys):
+        extremity[: y_top + int(0.16 * body_h)] = True
+        extremity[y_top + int(0.78 * body_h) :] = True
+
+    dark_seed = dark_mass & ~hair & ~extremity
+    dark_kit = grow(dark_seed, person & (v < 70) & ~hair & ~extremity, 8)
+    kit = person & (blue_kit | pale_kit | dark_kit) & ~hair & ~extremity
+    # Close kit so shadowed seams in the bra or shorts stay clothing.
+    kit_u8 = cv2.morphologyEx(kit.astype(np.uint8), cv2.MORPH_CLOSE, np.ones((5, 5), np.uint8))
+    kit = kit_u8.astype(bool) & person & ~hair & ~extremity
+
+    # Remaining person pixels are skin. Thin limbs cannot fall through into cloth.
+    skin = person & ~kit & ~hair
+    skin_u8 = cv2.morphologyEx(skin.astype(np.uint8), cv2.MORPH_CLOSE, np.ones((5, 5), np.uint8))
     count, labels, stats, _ = cv2.connectedComponentsWithStats(skin_u8, connectivity=8)
     for i in range(1, count):
-        if stats[i, cv2.CC_STAT_AREA] < 90:
+        # Keep fingers and wrists; only drop isolated speckles.
+        if stats[i, cv2.CC_STAT_AREA] < 16:
             skin_u8[labels == i] = 0
-    skin = skin_u8.astype(bool)
+    skin = skin_u8.astype(bool) & person & ~hair & ~kit
     cloth = person & ~skin & ~hair
-    # Close small gaps so pale kit does not keep coral speckles.
-    cloth_u8 = cv2.morphologyEx(cloth.astype(np.uint8), cv2.MORPH_CLOSE, np.ones((9, 9), np.uint8))
-    cloth = cloth_u8.astype(bool) & person & ~hair
-    skin = skin & ~cloth
-    # Soften region masks so the grade falls off inside the body.
+
     def soften(mask: np.ndarray) -> np.ndarray:
         m = mask.astype(np.float32)
         m = cv2.GaussianBlur(m, (0, 0), 1.1)
@@ -242,8 +272,9 @@ def shift_hsv_region(
 def interior_falloff(alpha: np.ndarray) -> np.ndarray:
     mask = (alpha > 0.4).astype(np.uint8)
     dist = cv2.distanceTransform(mask, cv2.DIST_L2, 5)
-    # Stronger in the interior of a region, softer near the silhouette.
-    fall = np.clip(dist / 22.0, 0.28, 1.0)
+    # Thin arms and hands sit close to the silhouette. Keep a high floor so
+    # those limbs still take the full coral / cyan grade.
+    fall = np.clip(dist / 12.0, 0.78, 1.0)
     return fall * np.clip(alpha, 0.0, 1.0)
 
 
@@ -293,22 +324,24 @@ def grade_body(rgb: np.ndarray, alpha: np.ndarray, palette: dict[str, np.ndarray
     skin_hue = float(coral_hsv[0]) if coral_hsv[1] > 40 else 8.0
     cloth_hue = float(cloth_hsv[0]) if 80 <= cloth_hsv[0] <= 120 else 96.0
 
-    graded = shift_hsv_region(rgb, skin * fall * 0.94, skin_hue, 1.62)
-    graded = shift_hsv_region(graded, cloth * fall * 0.92, cloth_hue, 1.42)
+    skin_amt = skin * fall
+    cloth_amt = cloth * fall
+    graded = shift_hsv_region(rgb, skin_amt * 0.96, skin_hue, 1.68)
+    graded = shift_hsv_region(graded, cloth_amt * 0.94, cloth_hue, 1.48)
     # White kit has almost no saturation, so a hue pull alone stays gray.
     # Lift cloth chroma toward the sea/sky cyan while keeping the original value.
     hsv = cv2.cvtColor(graded, cv2.COLOR_RGB2HSV).astype(np.float32)
-    cloth_a = np.clip(cloth * fall * 0.94, 0.0, 1.0)
+    cloth_a = np.clip(cloth_amt * 0.96, 0.0, 1.0)
     hsv[..., 0] = (hsv[..., 0] * (1.0 - cloth_a) + cloth_hue * cloth_a) % 180.0
-    hsv[..., 1] = np.clip(hsv[..., 1] * (1.0 - cloth_a) + np.maximum(hsv[..., 1], 96.0) * cloth_a, 0, 255)
+    hsv[..., 1] = np.clip(hsv[..., 1] * (1.0 - cloth_a) + np.maximum(hsv[..., 1], 108.0) * cloth_a, 0, 255)
     graded = cv2.cvtColor(hsv.astype(np.uint8), cv2.COLOR_HSV2RGB)
     # Soften hair toward the sea without flattening it.
     hair_amt = hair * fall * 0.34
     graded = shift_hsv_region(graded, hair_amt, 110.0, 1.12)
     # Luminance-preserving paint carries the scene chroma; shading stays from the source.
-    painted = recolor_keep_luma(rgb.astype(np.float32), coral, skin * fall * 0.72)
-    painted = recolor_keep_luma(painted, cloth_tgt, cloth * fall * 0.62)
-    mix = np.clip((skin + cloth) * fall, 0.0, 1.0)[..., None] * 0.46
+    painted = recolor_keep_luma(rgb.astype(np.float32), coral, skin_amt * 0.78)
+    painted = recolor_keep_luma(painted, cloth_tgt, cloth_amt * 0.68)
+    mix = np.clip(skin_amt + cloth_amt, 0.0, 1.0)[..., None] * 0.52
     out = graded.astype(np.float32) * (1.0 - mix) + painted * mix
     # Keep the graded result inside the person; background pixels stay source.
     person = np.clip(alpha, 0.0, 1.0)[..., None]
@@ -448,7 +481,8 @@ def render_clip(
 ) -> list[dict]:
     work.mkdir(parents=True, exist_ok=True)
     src_path = work / f"{title_slug}_src.jpg"
-    extract_frame(video, crest_sec, src_path)
+    if not src_path.exists():
+        extract_frame(video, crest_sec, src_path)
     src = load_rgb(src_path)
     alpha = person_matte(src, session, work / f"{title_slug}_alpha.png")
     palette = scene_palette(src, alpha)
@@ -458,7 +492,8 @@ def render_clip(
     for i, lag in enumerate(GHOST_LAGS_SEC):
         t = max(0.05, crest_sec - lag)
         gpath = work / f"{title_slug}_ghost{i}.jpg"
-        extract_frame(video, t, gpath)
+        if not gpath.exists():
+            extract_frame(video, t, gpath)
         grgb = load_rgb(gpath)
         galpha = person_matte(grgb, session, work / f"{title_slug}_ghost{i}_alpha.png")
         ghosts.append((grgb, galpha, int(12 + i * 10)))
