@@ -356,44 +356,21 @@ def composite(bg: np.ndarray, body: np.ndarray, alpha: np.ndarray) -> np.ndarray
 
 
 def _ascii_glyph_color(cell_rgb: np.ndarray, lum: float) -> tuple[int, int, int]:
-    """Color one glyph from the cell it samples, lifted so the hue reads at full frame."""
+    """Color one glyph from the cell it samples, keeping that cell's hue."""
     mean = cell_rgb.reshape(-1, 3).mean(axis=0).astype(np.float32)
-    red, green, blue = (float(v) for v in mean)
     hsv = cv2.cvtColor(np.uint8([[np.clip(mean, 0, 255)]]), cv2.COLOR_RGB2HSV)[0, 0].astype(np.float32)
-    hue, sat, val = float(hsv[0]), float(hsv[1]), float(hsv[2])
-    # Bright, low-chroma plaster and stone keep the local wall or terrace color.
-    pale = sat < 46.0 and val >= 148.0
-    if pale:
-        if sat < 16.0:
-            hsv[1] = min(28.0, sat * 1.4 + 2.0)
-        else:
-            hsv[1] = min(64.0, sat * 1.45 + 4.0)
-        hsv[2] = float(np.clip(236.0 + 16.0 * lum, 236.0, 252.0))
+    sat = float(hsv[1])
+    # Keep the sampled hue. A hard saturation floor was dyeing gray chairs,
+    # beige walls, and slate water. Neutrals stay neutral. Cells that already
+    # have color get only a small lift so the same hue still reads on the
+    # near-black field.
+    if sat < 16.0:
+        hsv[1] = min(18.0, sat * 1.08 + 1.0)
     else:
-        green_share = green / max(blue, 1.0)
-        red_share = red / max(blue, 1.0)
-        water = (blue >= green - 4.0 and blue > red + 2.0 and 82.0 <= hue <= 124.0) or (
-            green >= blue - 2.0 and blue > red + 6.0 and 70.0 <= hue <= 100.0
-        )
-        if water:
-            # Open sky is bright, saturated, and blue. Darker water is sea and
-            # is steered to cyan. Bright haze with more green keeps the local
-            # mountain color so the ridge does not turn into sea.
-            sky = val >= 150.0 and sat >= 100.0 and green_share < 0.74 and red_share < 0.62
-            sea = (not sky) and val < 150.0
-            if sky:
-                hsv[0] = 108.0
-                hsv[1] = min(255.0, max(210.0, sat * 1.15 + 40.0))
-            elif sea:
-                hsv[0] = 90.0
-                hsv[1] = min(255.0, max(200.0, sat * 1.25 + 50.0))
-            else:
-                hsv[1] = min(210.0, max(120.0, sat * 1.35 + 20.0))
-        else:
-            hsv[1] = min(255.0, max(160.0, sat * 1.35 + 30.0))
-        # Thin glyphs sit on a near-black field, so the fill has to stay bright
-        # or the sampled hue collapses to gray when the still is seen whole.
-        hsv[2] = float(np.clip(232.0 + 20.0 * lum, 232.0, 255.0))
+        hsv[1] = min(230.0, sat * 1.18 + 4.0)
+    # Thin glyphs sit on a near-black field, so the fill stays bright. Value
+    # still follows cell luminance, so open sky stays lighter than the sea.
+    hsv[2] = float(np.clip(210.0 + 40.0 * lum, 210.0, 248.0))
     painted = cv2.cvtColor(np.uint8([[np.clip(hsv, 0, 255).astype(np.uint8)]]), cv2.COLOR_HSV2RGB)[0, 0]
     return int(painted[0]), int(painted[1]), int(painted[2])
 
