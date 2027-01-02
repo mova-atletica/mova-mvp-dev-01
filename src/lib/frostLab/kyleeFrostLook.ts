@@ -485,7 +485,7 @@ function classifyRegions(
     h
   );
 
-  let skinU8 = new Uint8Array(w * h);
+  let skinU8: Uint8Array = new Uint8Array(w * h);
   for (let i = 0; i < w * h; i++) {
     if (person[i] && !kit[i] && !hairG[i]) skinU8[i] = 1;
   }
