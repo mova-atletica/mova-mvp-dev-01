@@ -810,12 +810,12 @@ function classifyRegions(
   };
 }
 
-function interiorFalloff(
+function interiorFalloffBox(
   alpha: Float32Array,
   w: number,
   h: number,
   box: RegionBox
-): Float32Array {
+): { fall: Float32Array; bw: number } {
   const pad = 14;
   const x0 = Math.max(0, box.x0 - pad);
   const y0 = Math.max(0, box.y0 - pad);
@@ -851,17 +851,31 @@ function interiorFalloff(
       if (y + 1 < bh) dist[i] = Math.min(dist[i]!, dist[i + bw]! + 1);
     }
   }
-  const fall = new Float32Array(w * h);
-  for (let y = y0; y <= y1; y++) {
+  const pbw = box.x1 - box.x0 + 1;
+  const pbh = box.y1 - box.y0 + 1;
+  const fall = new Float32Array(pbw * pbh);
+  for (let y = box.y0; y <= box.y1; y++) {
     const srcRow = (y - y0) * bw;
+    const ly = (y - box.y0) * pbw;
     const dstRow = y * w;
-    for (let x = x0; x <= x1; x++) {
-      const i = dstRow + x;
+    for (let x = box.x0; x <= box.x1; x++) {
       const d = dist[srcRow + (x - x0)]!;
-      fall[i] = clamp(d / 12, 0.78, 1) * clamp(alpha[i]!, 0, 1);
+      const gi = dstRow + x;
+      fall[ly + (x - box.x0)] =
+        clamp(d / 12, 0.78, 1) * clamp(alpha[gi]!, 0, 1);
     }
   }
-  return fall;
+  return { fall, bw: pbw };
+}
+
+function fallBoxAt(
+  fall: Float32Array,
+  bw: number,
+  box: RegionBox,
+  x: number,
+  y: number
+) {
+  return fall[(y - box.y0) * bw + (x - box.x0)]!;
 }
 
 function mod180(v: number) {
@@ -1091,8 +1105,8 @@ function downsampleForGrade(
   h: number,
   maxH: number
 ) {
-  let d = new Uint8ClampedArray(data);
-  let a = new Float32Array(alpha);
+  let d = data;
+  let a = alpha;
   let cw = w;
   let ch = h;
   while (ch > maxH) {
@@ -1148,35 +1162,76 @@ function sampleBilinearRgb(
   return [r, g, b];
 }
 
-function upsampleMaskBilinear(
+function sampleMaskBilinearFx(
+  src: Float32Array,
+  sw: number,
+  sh: number,
+  sx: number,
+  sy: number
+): number {
+  const y0 = clamp(Math.floor(sy), 0, sh - 1);
+  const y1 = clamp(y0 + 1, 0, sh - 1);
+  const ty = sy - y0;
+  const x0 = clamp(Math.floor(sx), 0, sw - 1);
+  const x1 = clamp(x0 + 1, 0, sw - 1);
+  const tx = sx - x0;
+  const v00 = src[y0 * sw + x0]!;
+  const v10 = src[y0 * sw + x1]!;
+  const v01 = src[y1 * sw + x0]!;
+  const v11 = src[y1 * sw + x1]!;
+  const top = v00 + (v10 - v00) * tx;
+  const bot = v01 + (v11 - v01) * tx;
+  return top + (bot - top) * ty;
+}
+
+function sampleMaskBilinearAt(
   src: Float32Array,
   sw: number,
   sh: number,
   dw: number,
-  dh: number
-): Float32Array {
-  const out = new Float32Array(dw * dh);
-  for (let y = 0; y < dh; y++) {
-    const sy = ((y + 0.5) * sh) / dh - 0.5;
-    const y0 = clamp(Math.floor(sy), 0, sh - 1);
-    const y1 = clamp(y0 + 1, 0, sh - 1);
-    const ty = sy - y0;
-    const row = y * dw;
-    for (let x = 0; x < dw; x++) {
-      const sx = ((x + 0.5) * sw) / dw - 0.5;
-      const x0 = clamp(Math.floor(sx), 0, sw - 1);
-      const x1 = clamp(x0 + 1, 0, sw - 1);
-      const tx = sx - x0;
-      const v00 = src[y0 * sw + x0]!;
-      const v10 = src[y0 * sw + x1]!;
-      const v01 = src[y1 * sw + x0]!;
-      const v11 = src[y1 * sw + x1]!;
-      const top = v00 + (v10 - v00) * tx;
-      const bot = v01 + (v11 - v01) * tx;
-      out[row + x] = top + (bot - top) * ty;
-    }
+  dh: number,
+  x: number,
+  y: number
+): number {
+  const sy = ((y + 0.5) * sh) / dh - 0.5;
+  const sx = ((x + 0.5) * sw) / dw - 0.5;
+  return sampleMaskBilinearFx(src, sw, sh, sx, sy);
+}
+
+type SmallRegionMasks = {
+  skin: Float32Array;
+  cloth: Float32Array;
+  sw: number;
+  sh: number;
+};
+
+type MaskSampleGrid = {
+  rowSy: Float32Array;
+  colSx: Float32Array;
+  pbw: number;
+  pbh: number;
+};
+
+function maskSampleGrid(
+  personBox: RegionBox,
+  sw: number,
+  sh: number,
+  w: number,
+  h: number
+): MaskSampleGrid {
+  const pbw = personBox.x1 - personBox.x0 + 1;
+  const pbh = personBox.y1 - personBox.y0 + 1;
+  const rowSy = new Float32Array(pbh);
+  const colSx = new Float32Array(pbw);
+  for (let yi = 0; yi < pbh; yi++) {
+    const y = personBox.y0 + yi;
+    rowSy[yi] = ((y + 0.5) * sh) / h - 0.5;
   }
-  return out;
+  for (let xi = 0; xi < pbw; xi++) {
+    const x = personBox.x0 + xi;
+    colSx[xi] = ((x + 0.5) * sw) / w - 0.5;
+  }
+  return { rowSy, colSx, pbw, pbh };
 }
 
 function coralClothTargets(
@@ -1185,8 +1240,11 @@ function coralClothTargets(
   w: number,
   h: number,
   palette: ScenePalette,
-  skin: Float32Array,
-  cloth: Float32Array
+  skin: Float32Array | null,
+  cloth: Float32Array | null,
+  personBox: RegionBox,
+  smallMasks?: SmallRegionMasks,
+  sampleGrid?: MaskSampleGrid
 ): { coral: [number, number, number]; clothTgt: [number, number, number] } {
   const rHist = new Int32Array(256);
   const gHist = new Int32Array(256);
@@ -1196,19 +1254,55 @@ function coralClothTargets(
   const cbHist = new Int32Array(256);
   let skinN = 0;
   let clothN = 0;
-  for (let i = 0; i < w * h; i++) {
-    const p = i * 4;
-    if (skin[i]! > 0.55 && alpha[i]! > 0.5) {
-      rHist[data[p]!]++;
-      gHist[data[p + 1]!]++;
-      bHist[data[p + 2]!]++;
-      skinN++;
-    }
-    if (cloth[i]! > 0.55 && alpha[i]! > 0.5) {
-      crHist[data[p]!]++;
-      cgHist[data[p + 1]!]++;
-      cbHist[data[p + 2]!]++;
-      clothN++;
+  const pbw = personBox.x1 - personBox.x0 + 1;
+  const pbh = personBox.y1 - personBox.y0 + 1;
+  const grid =
+    sampleGrid ??
+    (smallMasks
+      ? maskSampleGrid(personBox, smallMasks.sw, smallMasks.sh, w, h)
+      : null);
+  const rowSy = grid?.rowSy ?? null;
+  const colSx = grid?.colSx ?? null;
+  for (let yi = 0; yi < pbh; yi++) {
+    const y = personBox.y0 + yi;
+    const row = y * w;
+    const sy = rowSy ? rowSy[yi]! : 0;
+    for (let xi = 0; xi < pbw; xi++) {
+      const x = personBox.x0 + xi;
+      const i = row + x;
+      const a = alpha[i]!;
+      if (a <= 0.5) continue;
+      const p = i * 4;
+      const sk = smallMasks
+        ? sampleMaskBilinearFx(
+            smallMasks.skin,
+            smallMasks.sw,
+            smallMasks.sh,
+            colSx![xi]!,
+            sy
+          )
+        : skin![i]!;
+      if (sk > 0.55) {
+        rHist[data[p]!]++;
+        gHist[data[p + 1]!]++;
+        bHist[data[p + 2]!]++;
+        skinN++;
+      }
+      const cl = smallMasks
+        ? sampleMaskBilinearFx(
+            smallMasks.cloth,
+            smallMasks.sw,
+            smallMasks.sh,
+            colSx![xi]!,
+            sy
+          )
+        : cloth![i]!;
+      if (cl > 0.55) {
+        crHist[data[p]!]++;
+        cgHist[data[p + 1]!]++;
+        cbHist[data[p + 2]!]++;
+        clothN++;
+      }
     }
   }
   let coral = [...palette.coral] as [number, number, number];
@@ -1238,20 +1332,6 @@ type ClassifyRegions = {
   hair: Float32Array;
 };
 
-function upsampleRegions(
-  regions: ClassifyRegions,
-  sw: number,
-  sh: number,
-  dw: number,
-  dh: number
-): ClassifyRegions {
-  return {
-    skin: upsampleMaskBilinear(regions.skin, sw, sh, dw, dh),
-    cloth: upsampleMaskBilinear(regions.cloth, sw, sh, dw, dh),
-    hair: upsampleMaskBilinear(regions.hair, sw, sh, dw, dh),
-  };
-}
-
 export function gradeBodyImageData(
   data: Uint8ClampedArray,
   alpha: Float32Array,
@@ -1261,6 +1341,8 @@ export function gradeBodyImageData(
 ): void {
   const orig = new Uint8ClampedArray(data);
   if (h > KYLEE_GRADE_MAX_H) {
+    const personBool = boolFromAlpha(alpha, w, h, 0.28);
+    const personBox = regionForMask(personBool, w, h, 22);
     const small = downsampleForGrade(orig, alpha, w, h, KYLEE_GRADE_MAX_H);
     const regionsSmall = classifyRegions(
       small.data,
@@ -1268,8 +1350,14 @@ export function gradeBodyImageData(
       small.w,
       small.h
     );
-    const regionsFull = upsampleRegions(
-      regionsSmall,
+    const smallMasks: SmallRegionMasks = {
+      skin: regionsSmall.skin,
+      cloth: regionsSmall.cloth,
+      sw: small.w,
+      sh: small.h,
+    };
+    const sampleGrid = maskSampleGrid(
+      personBox,
       small.w,
       small.h,
       w,
@@ -1281,8 +1369,11 @@ export function gradeBodyImageData(
       w,
       h,
       palette,
-      regionsFull.skin,
-      regionsFull.cloth
+      null,
+      null,
+      personBox,
+      smallMasks,
+      sampleGrid
     );
     const pal2: ScenePalette = { ...palette, coral, cloth: clothTgt };
     gradeBodyHsvPlate(
@@ -1304,9 +1395,11 @@ export function gradeBodyImageData(
       small.data,
       small.w,
       small.h,
-      regionsFull,
+      regionsSmall,
+      personBox,
       coral,
-      clothTgt
+      clothTgt,
+      sampleGrid
     );
     return;
   }
@@ -1339,14 +1432,23 @@ function gradeBodyHsvPlate(
   const personBox = regionForMask(personBool, w, h, 22);
   const { skin, cloth, hair } =
     regionsPre ?? classifyRegions(source, alpha, w, h);
-  const fall = interiorFalloff(alpha, w, h, personBox);
+  const { fall, bw } = interiorFalloffBox(alpha, w, h, personBox);
   let coral: [number, number, number];
   let clothTgt: [number, number, number];
   if (targetsFromPalette) {
     coral = [...palette.coral] as [number, number, number];
     clothTgt = [...palette.cloth] as [number, number, number];
   } else {
-    const t = coralClothTargets(source, alpha, w, h, palette, skin, cloth);
+    const t = coralClothTargets(
+      source,
+      alpha,
+      w,
+      h,
+      palette,
+      skin,
+      cloth,
+      personBox
+    );
     coral = t.coral;
     clothTgt = t.clothTgt;
   }
@@ -1366,8 +1468,9 @@ function gradeBodyHsvPlate(
     const row = y * w;
     for (let x = personBox.x0; x <= personBox.x1; x++) {
       const i = row + x;
-      const sk = skin[i]! * fall[i]!;
-      const cl = cloth[i]! * fall[i]!;
+      const f = fallBoxAt(fall, bw, personBox, x, y);
+      const sk = skin[i]! * f;
+      const cl = cloth[i]! * f;
       if (sk <= 0.01 && cl <= 0.01) continue;
       paintIdx.push(i);
       const ss = sk * 0.96;
@@ -1403,7 +1506,9 @@ function gradeBodyHsvPlate(
     graded[p + 2] = b;
   }
   for (const i of paintIdx) {
-    const hAmt = hair[i]! * fall[i]! * 0.34;
+    const x = i % w;
+    const y = (i / w) | 0;
+    const hAmt = hair[i]! * fallBoxAt(fall, bw, personBox, x, y) * 0.34;
     if (hAmt <= 0.01) continue;
     hairHsvIdx.push(i);
     hairHsvAmt.push(hAmt);
@@ -1422,26 +1527,30 @@ function gradeBodyPaintBlendFromSmall(
   sw: number,
   sh: number,
   regions: ClassifyRegions,
+  personBox: RegionBox,
   coral: [number, number, number],
-  clothTgt: [number, number, number]
+  clothTgt: [number, number, number],
+  sampleGrid: MaskSampleGrid
 ): void {
-  const personBool = boolFromAlpha(alpha, w, h, 0.28);
-  const personBox = regionForMask(personBool, w, h, 22);
   const { skin, cloth } = regions;
-  const fall = interiorFalloff(alpha, w, h, personBox);
-  const dh = h;
-  const dw = w;
-  for (let y = personBox.y0; y <= personBox.y1; y++) {
-    const sy = ((y + 0.5) * sh) / dh - 0.5;
+  const { fall, bw } = interiorFalloffBox(alpha, w, h, personBox);
+  const { rowSy, colSx, pbw, pbh } = sampleGrid;
+  for (let yi = 0; yi < pbh; yi++) {
+    const y = personBox.y0 + yi;
+    const sy = rowSy[yi]!;
     const row = y * w;
-    for (let x = personBox.x0; x <= personBox.x1; x++) {
+    for (let xi = 0; xi < pbw; xi++) {
+      const x = personBox.x0 + xi;
       const i = row + x;
-      const sk = skin[i]! * fall[i]!;
-      const cl = cloth[i]! * fall[i]!;
+      const sx = colSx[xi]!;
+      const skM = sampleMaskBilinearFx(skin, sw, sh, sx, sy);
+      const clM = sampleMaskBilinearFx(cloth, sw, sh, sx, sy);
+      const f = fallBoxAt(fall, bw, personBox, x, y);
+      const sk = skM * f;
+      const cl = clM * f;
       if (sk <= 0.01 && cl <= 0.01) continue;
       const person = clamp(alpha[i]!, 0, 1);
       if (person <= 0) continue;
-      const sx = ((x + 0.5) * sw) / dw - 0.5;
       const [gr, gg, gb] = sampleNearestRgb(gradedSmall, sw, sh, sx, sy);
       const mix = clamp(sk + cl, 0, 1) * 0.52;
       const p = i * 4;
@@ -1482,7 +1591,7 @@ function gradeBodyPaintBlend(
   const personBox = regionForMask(personBool, w, h, 22);
   const { skin, cloth } =
     regionsPre ?? classifyRegions(orig, alpha, w, h);
-  const fall = interiorFalloff(alpha, w, h, personBox);
+  const { fall, bw } = interiorFalloffBox(alpha, w, h, personBox);
   let coral: [number, number, number];
   let clothTgt: [number, number, number];
   if (coralPre && clothPre) {
@@ -1496,7 +1605,8 @@ function gradeBodyPaintBlend(
       h,
       palette!,
       skin,
-      cloth
+      cloth,
+      personBox
     );
     coral = t.coral;
     clothTgt = t.clothTgt;
@@ -1506,8 +1616,9 @@ function gradeBodyPaintBlend(
     const row = y * w;
     for (let x = personBox.x0; x <= personBox.x1; x++) {
       const i = row + x;
-      const sk = skin[i]! * fall[i]!;
-      const cl = cloth[i]! * fall[i]!;
+      const f = fallBoxAt(fall, bw, personBox, x, y);
+      const sk = skin[i]! * f;
+      const cl = cloth[i]! * f;
       if (sk <= 0.01 && cl <= 0.01) continue;
       const mix = clamp(sk + cl, 0, 1) * 0.52;
       const person = clamp(alpha[i]!, 0, 1);
