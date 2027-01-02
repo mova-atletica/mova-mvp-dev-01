@@ -11,9 +11,8 @@ import type {
 import {
   buildKyleeBehindPlate,
   buildKyleePeekPlate,
-  frostBackgroundFamily,
   isKyleePeekPlate,
-  kyleeFrostSurfaceForBehind,
+  isSharpStylizedBehind,
 } from "./kyleeFrostLook";
 import {
   FROST_H,
@@ -704,16 +703,16 @@ export function composeFrostFrame(
     applyGrade(bctx, "invert", 1, w, h);
   }
 
-  // Color behind: frost blur/grain only — skip mono/desat so clean stays chromatic
-  const behindFamily = frostBackgroundFamily(knobs.behind.source);
-  let frostSurface = knobs.behind.color
-    ? { ...knobs.surface, mono: false, desat: 0 }
-    : knobs.surface;
-  if (knobs.behind.color) {
-    frostSurface = kyleeFrostSurfaceForBehind(behindFamily, frostSurface);
+  // Stylized Kylee behind plates (ASCII / bands) stay sharp like approved stills.
+  if (isSharpStylizedBehind(knobs.behind.source)) {
+    ctx.drawImage(behind, 0, 0);
+  } else {
+    const frostSurface = knobs.behind.color
+      ? { ...knobs.surface, mono: false, desat: 0 }
+      : knobs.surface;
+    const frost = frostFrom(behind, frostSurface, w, h);
+    ctx.drawImage(frost, 0, 0);
   }
-  const frost = frostFrom(behind, frostSurface, w, h);
-  ctx.drawImage(frost, 0, 0);
 
   // Peek off leaves the frosted glass. Source and geometry stay on the knobs
   // so turning peek back on restores the previous window.
