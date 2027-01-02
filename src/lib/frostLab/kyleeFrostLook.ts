@@ -157,8 +157,10 @@ function sliceMedians(
     const allR: number[] = [];
     const allG: number[] = [];
     const allB: number[] = [];
-    for (let y = y0; y < y1; y++) {
-      for (let x = 0; x < w; x++) {
+    const yStep = h >= 1200 ? 2 : 1;
+    const xStep = w >= 900 ? 2 : 1;
+    for (let y = y0; y < y1; y += yStep) {
+      for (let x = 0; x < w; x += xStep) {
         const p = (y * w + x) * 4;
         const r = data[p]!;
         const g = data[p + 1]!;
@@ -369,31 +371,47 @@ function growMask(
   box: RegionBox
 ): Uint8Array {
   const cur = new Uint8Array(w * h);
-  const nxt = new Uint8Array(w * h);
-  for (let i = 0; i < w * h; i++) cur[i] = seed[i] ? 1 : 0;
+  let frontier: number[] = [];
+  for (let y = box.y0; y <= box.y1; y++) {
+    for (let x = box.x0; x <= box.x1; x++) {
+      const i = y * w + x;
+      if (!seed[i]) continue;
+      cur[i] = 1;
+      frontier.push(i);
+    }
+  }
   for (let t = 0; t < iters; t++) {
-    nxt.set(cur);
-    let changed = false;
-    for (let y = box.y0; y <= box.y1; y++) {
-      for (let x = box.x0; x <= box.x1; x++) {
-        const i = y * w + x;
-        if (!cur[i]) continue;
-        for (let dy = -1; dy <= 1; dy++) {
-          for (let dx = -1; dx <= 1; dx++) {
-            const yy = y + dy;
-            const xx = x + dx;
-            if (yy < 0 || yy >= h || xx < 0 || xx >= w) continue;
-            const j = yy * w + xx;
-            if (allow[j] && !nxt[j]) {
-              nxt[j] = 1;
-              changed = true;
-            }
+    const next: number[] = [];
+    for (const i of frontier) {
+      const y = (i / w) | 0;
+      const x = i % w;
+      for (let dy = -1; dy <= 1; dy++) {
+        for (let dx = -1; dx <= 1; dx++) {
+          if (!dy && !dx) continue;
+          const yy = y + dy;
+          const xx = x + dx;
+          if (
+            yy < box.y0 ||
+            yy > box.y1 ||
+            xx < box.x0 ||
+            xx > box.x1 ||
+            yy < 0 ||
+            yy >= h ||
+            xx < 0 ||
+            xx >= w
+          ) {
+            continue;
+          }
+          const j = yy * w + xx;
+          if (allow[j] && !cur[j]) {
+            cur[j] = 1;
+            next.push(j);
           }
         }
       }
     }
-    if (!changed) break;
-    cur.set(nxt);
+    if (!next.length) break;
+    frontier = next;
   }
   return cur;
 }
@@ -499,42 +517,98 @@ function rgbYCrcb(r: number, g: number, b: number) {
   return { y, cr };
 }
 
-let maskSrcCanvas: HTMLCanvasElement | null = null;
-let maskDstCanvas: HTMLCanvasElement | null = null;
+let blurKernel: Float32Array | null = null;
+let blurTmpA: Float32Array | null = null;
+let blurTmpB: Float32Array | null = null;
 
-function ensureMaskCanvases(w: number, h: number) {
-  if (!maskSrcCanvas || maskSrcCanvas.width !== w || maskSrcCanvas.height !== h) {
-    maskSrcCanvas = document.createElement("canvas");
-    maskSrcCanvas.width = w;
-    maskSrcCanvas.height = h;
-    maskDstCanvas = document.createElement("canvas");
-    maskDstCanvas.width = w;
-    maskDstCanvas.height = h;
+function gaussianKernel1d(sigma: number): Float32Array {
+  const radius = Math.max(1, Math.ceil(sigma * 3));
+  const k = new Float32Array(radius * 2 + 1);
+  let sum = 0;
+  for (let i = -radius; i <= radius; i++) {
+    const v = Math.exp(-(i * i) / (2 * sigma * sigma));
+    k[i + radius] = v;
+    sum += v;
+  }
+  for (let i = 0; i < k.length; i++) k[i]! /= sum;
+  return k;
+}
+
+function ensureBlurBuffers(n: number, sigma = 1.1) {
+  if (!blurKernel) blurKernel = gaussianKernel1d(sigma);
+  if (!blurTmpA || blurTmpA.length !== n) {
+    blurTmpA = new Float32Array(n);
+    blurTmpB = new Float32Array(n);
   }
 }
 
-function softenMask(mask: Float32Array, w: number, h: number): Float32Array {
-  ensureMaskCanvases(w, h);
-  const srcCtx = maskSrcCanvas!.getContext("2d")!;
-  const dstCtx = maskDstCanvas!.getContext("2d")!;
-  const img = srcCtx.createImageData(w, h);
-  for (let i = 0; i < w * h; i++) {
-    const v = Math.round(clamp(mask[i]!, 0, 1) * 255);
-    const p = i * 4;
-    img.data[p] = 255;
-    img.data[p + 1] = 255;
-    img.data[p + 2] = 255;
-    img.data[p + 3] = v;
+/** cv2.GaussianBlur(mask, (0,0), 1.1) — separable, no canvas readback. */
+function gaussianBlurFloat(
+  src: Float32Array,
+  w: number,
+  h: number,
+  sigma = 1.1
+): Float32Array {
+  const n = w * h;
+  ensureBlurBuffers(n, sigma);
+  const k = blurKernel!;
+  const r = (k.length - 1) >> 1;
+  const tmp = blurTmpA!;
+  const out = blurTmpB!;
+  for (let y = 0; y < h; y++) {
+    const row = y * w;
+    for (let x = 0; x < w; x++) {
+      let v = 0;
+      for (let ki = 0; ki < k.length; ki++) {
+        const xx = clamp(x + ki - r, 0, w - 1);
+        v += src[row + xx]! * k[ki]!;
+      }
+      tmp[row + x] = v;
+    }
   }
-  srcCtx.putImageData(img, 0, 0);
-  dstCtx.clearRect(0, 0, w, h);
-  dstCtx.filter = "blur(2px)";
-  dstCtx.drawImage(maskSrcCanvas!, 0, 0);
-  dstCtx.filter = "none";
-  const out = dstCtx.getImageData(0, 0, w, h).data;
+  for (let y = 0; y < h; y++) {
+    for (let x = 0; x < w; x++) {
+      let v = 0;
+      for (let ki = 0; ki < k.length; ki++) {
+        const yy = clamp(y + ki - r, 0, h - 1);
+        v += tmp[yy * w + x]! * k[ki]!;
+      }
+      out[y * w + x] = v;
+    }
+  }
+  return out;
+}
+
+function softenMaskInRegion(
+  mask: Float32Array,
+  w: number,
+  h: number,
+  box: RegionBox,
+  pad = 6
+): Float32Array {
+  const x0 = Math.max(0, box.x0 - pad);
+  const y0 = Math.max(0, box.y0 - pad);
+  const x1 = Math.min(w - 1, box.x1 + pad);
+  const y1 = Math.min(h - 1, box.y1 + pad);
+  const bw = x1 - x0 + 1;
+  const bh = y1 - y0 + 1;
+  const sub = new Float32Array(bw * bh);
+  for (let y = y0; y <= y1; y++) {
+    const dstRow = (y - y0) * bw;
+    const srcRow = y * w;
+    for (let x = x0; x <= x1; x++) {
+      sub[dstRow + (x - x0)] = mask[srcRow + x]!;
+    }
+  }
+  const blurred = gaussianBlurFloat(sub, bw, bh, 1.1);
   const result = new Float32Array(w * h);
-  for (let i = 0; i < w * h; i++) {
-    result[i] = clamp(out[i * 4 + 3]! / 255, 0, 1);
+  result.set(mask);
+  for (let y = y0; y <= y1; y++) {
+    const srcRow = (y - y0) * bw;
+    const dstRow = y * w;
+    for (let x = x0; x <= x1; x++) {
+      result[dstRow + x] = clamp(blurred[srcRow + (x - x0)]!, 0, 1);
+    }
   }
   return result;
 }
@@ -561,29 +635,35 @@ function classifyRegions(
 
   let yTop = h;
   let yBot = 0;
-  for (let i = 0; i < w * h; i++) {
-    if (!person[i]) continue;
-    const y = Math.floor(i / w);
-    yTop = Math.min(yTop, y);
-    yBot = Math.max(yBot, y);
-    const p = i * 4;
-    const r = data[p]!;
-    const g = data[p + 1]!;
-    const b = data[p + 2]!;
-    rMap[i] = r;
-    bMap[i] = b;
-    const [, s, v] = rgbToHsv(r, g, b);
-    hsvS[i] = s;
-    hsvV[i] = v;
-    crMap[i] = rgbYCrcb(r, g, b).cr;
+  for (let y = box.y0; y <= box.y1; y++) {
+    const row = y * w;
+    for (let x = box.x0; x <= box.x1; x++) {
+      const i = row + x;
+      if (!person[i]) continue;
+      yTop = Math.min(yTop, y);
+      yBot = Math.max(yBot, y);
+      const p = i * 4;
+      const r = data[p]!;
+      const g = data[p + 1]!;
+      const b = data[p + 2]!;
+      rMap[i] = r;
+      bMap[i] = b;
+      const [, s, v] = rgbToHsv(r, g, b);
+      hsvS[i] = s;
+      hsvV[i] = v;
+      crMap[i] = rgbYCrcb(r, g, b).cr;
+    }
   }
   const bodyH = Math.max(1, yBot - yTop);
 
   const blueSeed = new Uint8Array(w * h);
   const paleSeed = new Uint8Array(w * h);
   const darkMass = new Uint8Array(w * h);
-  for (let i = 0; i < w * h; i++) {
-    if (!person[i]) continue;
+  for (let y = box.y0; y <= box.y1; y++) {
+    const row = y * w;
+    for (let x = box.x0; x <= box.x1; x++) {
+      const i = row + x;
+      if (!person[i]) continue;
     const r = rMap[i]!;
     const b = bMap[i]!;
     const cr = crMap[i]!;
@@ -592,12 +672,16 @@ function classifyRegions(
     if (b > r + 16 && cr < 130 && s > 36) blueSeed[i] = 1;
     if (v > 146 && s < 50 && cr < 141) paleSeed[i] = 1;
     if (v < 58) darkMass[i] = 1;
+    }
   }
 
   const blueAllow = new Uint8Array(w * h);
   const paleAllow = new Uint8Array(w * h);
-  for (let i = 0; i < w * h; i++) {
-    if (!person[i]) continue;
+  for (let y = box.y0; y <= box.y1; y++) {
+    const row = y * w;
+    for (let x = box.x0; x <= box.x1; x++) {
+      const i = row + x;
+      if (!person[i]) continue;
     const r = rMap[i]!;
     const b = bMap[i]!;
     const cr = crMap[i]!;
@@ -605,6 +689,7 @@ function classifyRegions(
     const v = hsvV[i]!;
     if (b > r + 10 && cr < 132 && s > 28) blueAllow[i] = 1;
     if (v > 112 && s < 68 && cr < 144) paleAllow[i] = 1;
+    }
   }
   const blueKit = growMask(blueSeed, blueAllow, w, h, 10, box);
   const paleKit = growMask(paleSeed, paleAllow, w, h, 20, box);
@@ -616,42 +701,63 @@ function classifyRegions(
   const upperY = yTop + Math.floor(0.38 * bodyH);
   let darkLower = 0;
   let darkUpper = 0;
-  for (let i = 0; i < w * h; i++) {
-    const y = Math.floor(i / w);
-    if (y >= lowerY) lower[i] = 1;
-    if (y <= upperY) upper[i] = 1;
-    if (darkMass[i] && lower[i]) darkLower++;
-    if (darkMass[i] && upper[i]) darkUpper++;
+  for (let y = box.y0; y <= box.y1; y++) {
+    const row = y * w;
+    for (let x = box.x0; x <= box.x1; x++) {
+      const i = row + x;
+      if (y >= lowerY) lower[i] = 1;
+      if (y <= upperY) upper[i] = 1;
+      if (darkMass[i] && lower[i]) darkLower++;
+      if (darkMass[i] && upper[i]) darkUpper++;
+    }
   }
   const inverted = darkLower >= darkUpper;
-  for (let i = 0; i < w * h; i++) {
-    headZone[i] = inverted ? lower[i]! : upper[i]!;
+  for (let y = box.y0; y <= box.y1; y++) {
+    const row = y * w;
+    for (let x = box.x0; x <= box.x1; x++) {
+      const i = row + x;
+      headZone[i] = inverted ? lower[i]! : upper[i]!;
+    }
   }
 
   const hairSeed = new Uint8Array(w * h);
-  for (let i = 0; i < w * h; i++) {
-    if (darkMass[i] && headZone[i]) hairSeed[i] = 1;
+  for (let y = box.y0; y <= box.y1; y++) {
+    const row = y * w;
+    for (let x = box.x0; x <= box.x1; x++) {
+      const i = row + x;
+      if (darkMass[i] && headZone[i]) hairSeed[i] = 1;
+    }
   }
   const hairAllow = new Uint8Array(w * h);
-  for (let i = 0; i < w * h; i++) {
-    if (!person[i] || !headZone[i]) continue;
-    if (hsvV[i]! < 64 && crMap[i]! < 131) hairAllow[i] = 1;
+  for (let y = box.y0; y <= box.y1; y++) {
+    const row = y * w;
+    for (let x = box.x0; x <= box.x1; x++) {
+      const i = row + x;
+      if (!person[i] || !headZone[i]) continue;
+      if (hsvV[i]! < 64 && crMap[i]! < 131) hairAllow[i] = 1;
+    }
   }
   const hairMask = growMask(hairSeed, hairAllow, w, h, 12, box);
 
   const extremity = new Uint8Array(w * h);
   const topExt = yTop + Math.floor(0.16 * bodyH);
   const botExt = yTop + Math.floor(0.78 * bodyH);
-  for (let i = 0; i < w * h; i++) {
-    const y = Math.floor(i / w);
-    if (y <= topExt || y >= botExt) extremity[i] = 1;
+  for (let y = box.y0; y <= box.y1; y++) {
+    const row = y * w;
+    for (let x = box.x0; x <= box.x1; x++) {
+      if (y <= topExt || y >= botExt) extremity[row + x] = 1;
+    }
   }
 
   const darkSeed = new Uint8Array(w * h);
   const darkAllow = new Uint8Array(w * h);
-  for (let i = 0; i < w * h; i++) {
-    if (darkMass[i] && !hairMask[i] && !extremity[i]) darkSeed[i] = 1;
-    if (person[i] && hsvV[i]! < 70 && !hairMask[i] && !extremity[i]) darkAllow[i] = 1;
+  for (let y = box.y0; y <= box.y1; y++) {
+    const row = y * w;
+    for (let x = box.x0; x <= box.x1; x++) {
+      const i = row + x;
+      if (darkMass[i] && !hairMask[i] && !extremity[i]) darkSeed[i] = 1;
+      if (person[i] && hsvV[i]! < 70 && !hairMask[i] && !extremity[i]) darkAllow[i] = 1;
+    }
   }
   const darkKit = growMask(darkSeed, darkAllow, w, h, 8, box);
 
@@ -694,40 +800,64 @@ function classifyRegions(
     if (hairMask[i]) hair[i] = 1;
   }
 
+  const softenBox = regionForMask(skinBool, w, h, 8);
   return {
-    skin: softenMask(skin, w, h),
-    cloth: softenMask(cloth, w, h),
-    hair: softenMask(hair, w, h),
+    skin: softenMaskInRegion(skin, w, h, softenBox),
+    cloth: softenMaskInRegion(cloth, w, h, softenBox),
+    hair: softenMaskInRegion(hair, w, h, softenBox),
   };
 }
 
-function interiorFalloff(alpha: Float32Array, w: number, h: number): Float32Array {
-  const mask = new Uint8Array(w * h);
-  for (let i = 0; i < w * h; i++) mask[i] = alpha[i]! > 0.4 ? 1 : 0;
-  const dist = new Float32Array(w * h);
-  // multi-pass chamfer distance (approx)
-  for (let i = 0; i < w * h; i++) dist[i] = mask[i] ? 9999 : 0;
-  for (let y = 0; y < h; y++) {
-    for (let x = 0; x < w; x++) {
-      const i = y * w + x;
+function interiorFalloff(
+  alpha: Float32Array,
+  w: number,
+  h: number,
+  box: RegionBox
+): Float32Array {
+  const pad = 14;
+  const x0 = Math.max(0, box.x0 - pad);
+  const y0 = Math.max(0, box.y0 - pad);
+  const x1 = Math.min(w - 1, box.x1 + pad);
+  const y1 = Math.min(h - 1, box.y1 + pad);
+  const bw = x1 - x0 + 1;
+  const bh = y1 - y0 + 1;
+  const mask = new Uint8Array(bw * bh);
+  for (let y = y0; y <= y1; y++) {
+    const dstRow = (y - y0) * bw;
+    const srcRow = y * w;
+    for (let x = x0; x <= x1; x++) {
+      mask[dstRow + (x - x0)] = alpha[srcRow + x]! > 0.4 ? 1 : 0;
+    }
+  }
+  const dist = new Float32Array(bw * bh);
+  for (let i = 0; i < bw * bh; i++) dist[i] = mask[i] ? 9999 : 0;
+  for (let y = 0; y < bh; y++) {
+    for (let x = 0; x < bw; x++) {
+      const i = y * bw + x;
       if (!mask[i]) continue;
       let d = 0;
       if (x > 0) d = Math.min(d, dist[i - 1]! + 1);
-      if (y > 0) d = Math.min(d, dist[i - w]! + 1);
+      if (y > 0) d = Math.min(d, dist[i - bw]! + 1);
       dist[i] = Math.min(dist[i]!, d);
     }
   }
-  for (let y = h - 1; y >= 0; y--) {
-    for (let x = w - 1; x >= 0; x--) {
-      const i = y * w + x;
+  for (let y = bh - 1; y >= 0; y--) {
+    for (let x = bw - 1; x >= 0; x--) {
+      const i = y * bw + x;
       if (!mask[i]) continue;
-      if (x + 1 < w) dist[i] = Math.min(dist[i]!, dist[i + 1]! + 1);
-      if (y + 1 < h) dist[i] = Math.min(dist[i]!, dist[i + w]! + 1);
+      if (x + 1 < bw) dist[i] = Math.min(dist[i]!, dist[i + 1]! + 1);
+      if (y + 1 < bh) dist[i] = Math.min(dist[i]!, dist[i + bw]! + 1);
     }
   }
   const fall = new Float32Array(w * h);
-  for (let i = 0; i < w * h; i++) {
-    fall[i] = clamp(dist[i]! / 12, 0.78, 1) * clamp(alpha[i]!, 0, 1);
+  for (let y = y0; y <= y1; y++) {
+    const srcRow = (y - y0) * bw;
+    const dstRow = y * w;
+    for (let x = x0; x <= x1; x++) {
+      const i = dstRow + x;
+      const d = dist[srcRow + (x - x0)]!;
+      fall[i] = clamp(d / 12, 0.78, 1) * clamp(alpha[i]!, 0, 1);
+    }
   }
   return fall;
 }
@@ -736,26 +866,54 @@ function mod180(v: number) {
   return ((v % 180) + 180) % 180;
 }
 
+function shiftHsvAt(
+  data: Uint8ClampedArray,
+  i: number,
+  a: number,
+  hue: number,
+  satBoost: number
+) {
+  const p = i * 4;
+  let [hh, ss, vv] = rgbToHsv(data[p]!, data[p + 1]!, data[p + 2]!);
+  const dh = mod180(hue - hh + 90) - 90;
+  hh = mod180(hh + dh * a);
+  ss = clamp(ss * (1 - a) + clamp(ss * satBoost, 0, 255) * a, 0, 255);
+  const [r, g, b] = hsvToRgb(hh, ss, vv);
+  data[p] = r;
+  data[p + 1] = g;
+  data[p + 2] = b;
+}
+
 function shiftHsvRegion(
   data: Uint8ClampedArray,
   amount: Float32Array,
   hue: number,
   satBoost: number,
   w: number,
-  h: number
+  h: number,
+  box?: RegionBox,
+  indices?: number[]
 ) {
-  for (let i = 0; i < w * h; i++) {
-    const a = clamp(amount[i]!, 0, 1);
-    if (a <= 0) continue;
-    const p = i * 4;
-    let [hh, ss, vv] = rgbToHsv(data[p]!, data[p + 1]!, data[p + 2]!);
-    const dh = mod180(hue - hh + 90) - 90;
-    hh = mod180(hh + dh * a);
-    ss = clamp(ss * (1 - a) + clamp(ss * satBoost, 0, 255) * a, 0, 255);
-    const [r, g, b] = hsvToRgb(hh, ss, vv);
-    data[p] = r;
-    data[p + 1] = g;
-    data[p + 2] = b;
+  if (indices) {
+    for (const i of indices) {
+      const a = clamp(amount[i]!, 0, 1);
+      if (a <= 0) continue;
+      shiftHsvAt(data, i, a, hue, satBoost);
+    }
+    return;
+  }
+  const x0 = box?.x0 ?? 0;
+  const y0 = box?.y0 ?? 0;
+  const x1 = box?.x1 ?? w - 1;
+  const y1 = box?.y1 ?? h - 1;
+  for (let y = y0; y <= y1; y++) {
+    const row = y * w;
+    for (let x = x0; x <= x1; x++) {
+      const i = row + x;
+      const a = clamp(amount[i]!, 0, 1);
+      if (a <= 0) continue;
+      shiftHsvAt(data, i, a, hue, satBoost);
+    }
   }
 }
 
@@ -764,11 +922,19 @@ function recolorKeepLuma(
   target: [number, number, number],
   amount: Float32Array,
   w: number,
-  h: number
+  h: number,
+  box?: RegionBox
 ) {
   let tgtY = luminance(target[0], target[1], target[2]);
   tgtY = Math.max(1, tgtY);
-  for (let i = 0; i < w * h; i++) {
+  const x0 = box?.x0 ?? 0;
+  const y0 = box?.y0 ?? 0;
+  const x1 = box?.x1 ?? w - 1;
+  const y1 = box?.y1 ?? h - 1;
+  for (let y = y0; y <= y1; y++) {
+    const row = y * w;
+    for (let x = x0; x <= x1; x++) {
+      const i = row + x;
     const a = amount[i]!;
     if (a <= 0) continue;
     const p = i * 4;
@@ -785,7 +951,19 @@ function recolorKeepLuma(
     data[p] = clamp(sr * (1 - a) + mixedR * a, 0, 255);
     data[p + 1] = clamp(sg * (1 - a) + mixedG * a, 0, 255);
     data[p + 2] = clamp(sb * (1 - a) + mixedB * a, 0, 255);
+    }
   }
+}
+
+function medianFromHist(hist: Int32Array, count: number) {
+  if (count <= 0) return 0;
+  const mid = Math.floor(count / 2);
+  let c = 0;
+  for (let v = 0; v < 256; v++) {
+    c += hist[v]!;
+    if (c > mid) return v;
+  }
+  return 255;
 }
 
 export function gradeBodyImageData(
@@ -795,56 +973,49 @@ export function gradeBodyImageData(
   h: number,
   palette: ScenePalette
 ): void {
+  const personBool = boolFromAlpha(alpha, w, h, 0.28);
+  const personBox = regionForMask(personBool, w, h, 22);
   const { skin, cloth, hair } = classifyRegions(data, alpha, w, h);
-  const fall = interiorFalloff(alpha, w, h);
-  const skinPix: number[] = [];
-  const clothPix: number[] = [];
+  const fall = interiorFalloff(alpha, w, h, personBox);
+  const rHist = new Int32Array(256);
+  const gHist = new Int32Array(256);
+  const bHist = new Int32Array(256);
+  const crHist = new Int32Array(256);
+  const cgHist = new Int32Array(256);
+  const cbHist = new Int32Array(256);
+  let skinN = 0;
+  let clothN = 0;
   for (let i = 0; i < w * h; i++) {
-    if (skin[i]! > 0.55 && alpha[i]! > 0.5) skinPix.push(i);
-    if (cloth[i]! > 0.55 && alpha[i]! > 0.5) clothPix.push(i);
+    const p = i * 4;
+    if (skin[i]! > 0.55 && alpha[i]! > 0.5) {
+      rHist[data[p]!]++;
+      gHist[data[p + 1]!]++;
+      bHist[data[p + 2]!]++;
+      skinN++;
+    }
+    if (cloth[i]! > 0.55 && alpha[i]! > 0.5) {
+      crHist[data[p]!]++;
+      cgHist[data[p + 1]!]++;
+      cbHist[data[p + 2]!]++;
+      clothN++;
+    }
   }
   let coral = [...palette.coral] as [number, number, number];
-  if (skinPix.length > 40) {
-    const rs: number[] = [],
-      gs: number[] = [],
-      bs: number[] = [];
-    for (const idx of skinPix) {
-      const p = idx * 4;
-      rs.push(data[p]!);
-      gs.push(data[p + 1]!);
-      bs.push(data[p + 2]!);
-    }
-    const med = (arr: number[]) => {
-      const s = [...arr].sort((a, b) => a - b);
-      return s[Math.floor(s.length / 2)]!;
-    };
+  if (skinN > 40) {
     coral = [
-      0.45 * med(rs) + 0.55 * coral[0],
-      0.45 * med(gs) + 0.55 * coral[1],
-      0.45 * med(bs) + 0.55 * coral[2],
+      0.45 * medianFromHist(rHist, skinN) + 0.55 * coral[0],
+      0.45 * medianFromHist(gHist, skinN) + 0.55 * coral[1],
+      0.45 * medianFromHist(bHist, skinN) + 0.55 * coral[2],
     ];
     coral[0] = Math.min(255, coral[0] * 1.06);
     coral[2] = coral[2] * 0.92;
   }
   let clothTgt = [...palette.cloth] as [number, number, number];
-  if (clothPix.length > 40) {
-    const rs: number[] = [],
-      gs: number[] = [],
-      bs: number[] = [];
-    for (const idx of clothPix) {
-      const p = idx * 4;
-      rs.push(data[p]!);
-      gs.push(data[p + 1]!);
-      bs.push(data[p + 2]!);
-    }
-    const med = (arr: number[]) => {
-      const s = [...arr].sort((a, b) => a - b);
-      return s[Math.floor(s.length / 2)]!;
-    };
+  if (clothN > 40) {
     clothTgt = [
-      0.35 * med(rs) + 0.65 * clothTgt[0],
-      0.35 * med(gs) + 0.65 * clothTgt[1],
-      0.35 * med(bs) + 0.65 * clothTgt[2],
+      0.35 * medianFromHist(crHist, clothN) + 0.65 * clothTgt[0],
+      0.35 * medianFromHist(cgHist, clothN) + 0.65 * clothTgt[1],
+      0.35 * medianFromHist(cbHist, clothN) + 0.65 * clothTgt[2],
     ];
   }
   const coralHsv = rgbToHsv(coral[0], coral[1], coral[2]);
@@ -859,19 +1030,32 @@ export function gradeBodyImageData(
   const clothShift = new Float32Array(w * h);
   const skinPaintAmt = new Float32Array(w * h);
   const clothPaintAmt = new Float32Array(w * h);
-  for (let i = 0; i < w * h; i++) {
-    skinAmt[i] = skin[i]! * fall[i]!;
-    clothAmt[i] = cloth[i]! * fall[i]!;
-    skinShift[i] = skinAmt[i]! * 0.96;
-    clothShift[i] = clothAmt[i]! * 0.94;
-    skinPaintAmt[i] = skinAmt[i]! * 0.78;
-    clothPaintAmt[i] = clothAmt[i]! * 0.68;
+  const paintIdx: number[] = [];
+  for (let y = personBox.y0; y <= personBox.y1; y++) {
+    const row = y * w;
+    for (let x = personBox.x0; x <= personBox.x1; x++) {
+      const i = row + x;
+      skinAmt[i] = skin[i]! * fall[i]!;
+      clothAmt[i] = cloth[i]! * fall[i]!;
+      skinShift[i] = skinAmt[i]! * 0.96;
+      clothShift[i] = clothAmt[i]! * 0.94;
+      skinPaintAmt[i] = skinAmt[i]! * 0.78;
+      clothPaintAmt[i] = clothAmt[i]! * 0.68;
+      if (skinAmt[i]! > 0.01 || clothAmt[i]! > 0.01) paintIdx.push(i);
+    }
+  }
+  const skinHsvIdx: number[] = [];
+  const clothHsvIdx: number[] = [];
+  const hairHsvIdx: number[] = [];
+  for (const i of paintIdx) {
+    if (skinShift[i]! > 0.01) skinHsvIdx.push(i);
+    if (clothShift[i]! > 0.01) clothHsvIdx.push(i);
   }
 
   const graded = new Uint8ClampedArray(data);
-  shiftHsvRegion(graded, skinShift, skinHue, 1.68, w, h);
-  shiftHsvRegion(graded, clothShift, clothHue, 1.48, w, h);
-  for (let i = 0; i < w * h; i++) {
+  shiftHsvRegion(graded, skinShift, skinHue, 1.68, w, h, personBox, skinHsvIdx);
+  shiftHsvRegion(graded, clothShift, clothHue, 1.48, w, h, personBox, clothHsvIdx);
+  for (const i of clothHsvIdx) {
     const clothA = clamp(clothAmt[i]! * 0.96, 0, 1);
     if (clothA <= 0) continue;
     const p = i * 4;
@@ -884,14 +1068,19 @@ export function gradeBodyImageData(
     graded[p + 2] = b;
   }
   const hairAmt = new Float32Array(w * h);
-  for (let i = 0; i < w * h; i++) hairAmt[i] = hair[i]! * fall[i]! * 0.34;
-  shiftHsvRegion(graded, hairAmt, 110, 1.12, w, h);
+  for (const i of paintIdx) {
+    const hAmt = hair[i]! * fall[i]! * 0.34;
+    if (hAmt <= 0.01) continue;
+    hairAmt[i] = hAmt;
+    hairHsvIdx.push(i);
+  }
+  shiftHsvRegion(graded, hairAmt, 110, 1.12, w, h, personBox, hairHsvIdx);
 
   const painted = new Uint8ClampedArray(data);
-  recolorKeepLuma(painted, coral, skinPaintAmt, w, h);
-  recolorKeepLuma(painted, clothTgt, clothPaintAmt, w, h);
+  recolorKeepLuma(painted, coral, skinPaintAmt, w, h, personBox);
+  recolorKeepLuma(painted, clothTgt, clothPaintAmt, w, h, personBox);
 
-  for (let i = 0; i < w * h; i++) {
+  for (const i of paintIdx) {
     const mix = clamp(skinAmt[i]! + clothAmt[i]!, 0, 1) * 0.52;
     const person = clamp(alpha[i]!, 0, 1);
     if (person <= 0) continue;
@@ -981,7 +1170,7 @@ export function renderAsciiBackground(
   h: number
 ): HTMLCanvasElement {
   const src = drawSourceToCanvas(clean, w, h);
-  const sctx = src.getContext("2d")!;
+  const full = src.getContext("2d")!.getImageData(0, 0, w, h).data;
   const c = document.createElement("canvas");
   c.width = w;
   c.height = h;
@@ -1001,16 +1190,28 @@ export function renderAsciiBackground(
     for (let x0 = 0; x0 < w; x0 += ASCII_CELL) {
       const cw = Math.min(ASCII_CELL, w - x0);
       const ch = Math.min(ASCII_CELL, h - y0);
-      const cell = sctx.getImageData(x0, y0, cw, ch).data;
       let sum = 0;
-      for (let i = 0; i < cell.length; i += 4) {
-        sum +=
-          (0.299 * cell[i]! +
-            0.587 * cell[i + 1]! +
-            0.114 * cell[i + 2]!) /
-          255;
+      let cellPixels = 0;
+      const cell = new Uint8ClampedArray(cw * ch * 4);
+      for (let yy = 0; yy < ch; yy++) {
+        const srcRow = (y0 + yy) * w + x0;
+        const dstRow = yy * cw;
+        for (let xx = 0; xx < cw; xx++) {
+          const sp = (srcRow + xx) * 4;
+          const dp = (dstRow + xx) * 4;
+          cell[dp] = full[sp]!;
+          cell[dp + 1] = full[sp + 1]!;
+          cell[dp + 2] = full[sp + 2]!;
+          cell[dp + 3] = full[sp + 3]!;
+          sum +=
+            (0.299 * full[sp]! +
+              0.587 * full[sp + 1]! +
+              0.114 * full[sp + 2]!) /
+            255;
+          cellPixels++;
+        }
       }
-      const lum = sum / (cell.length / 4);
+      const lum = sum / cellPixels;
       const chIdx = ramp[Math.min(last, Math.floor(lum * last + 0.5))]!;
       if (chIdx === " ") continue;
       const [r, g, b] = asciiGlyphRgb(cell, cw, ch, lum);
@@ -1054,10 +1255,11 @@ export function renderColorBandBackground(
 function hipRow(alpha: Float32Array, w: number, h: number, yTop: number, yBot: number) {
   const bodyH = Math.max(1, yBot - yTop);
   const widths = new Float32Array(h);
-  for (let y = 0; y < h; y++) {
+  for (let y = yTop; y <= yBot; y++) {
     let c = 0;
+    const row = y * w;
     for (let x = 0; x < w; x++) {
-      if (alpha[y * w + x]! > 0.45) c++;
+      if (alpha[row + x]! > 0.45) c++;
     }
     widths[y] = c;
   }
@@ -1099,22 +1301,21 @@ export function drawDottedGuidesOnCanvas(
   h: number
 ) {
   if (!alpha) return;
-  const xs: number[] = [];
-  const ys: number[] = [];
+  let xSum = 0;
+  let n = 0;
+  let yTop = h;
+  let yBot = 0;
   for (let y = 0; y < h; y++) {
     for (let x = 0; x < w; x++) {
-      if (alpha[y * w + x]! > 0.45) {
-        xs.push(x);
-        ys.push(y);
-      }
+      if (alpha[y * w + x]! <= 0.45) continue;
+      xSum += x;
+      n++;
+      if (y < yTop) yTop = y;
+      if (y > yBot) yBot = y;
     }
   }
-  if (!xs.length) return;
-  xs.sort((a, b) => a - b);
-  ys.sort((a, b) => a - b);
-  const cx = xs[Math.floor(xs.length / 2)]!;
-  const yTop = ys[0]!;
-  const yBot = ys[ys.length - 1]!;
+  if (!n) return;
+  const cx = Math.round(xSum / n);
   const hipY = hipRow(alpha, w, h, yTop, yBot);
   const ctx = target.getContext("2d")!;
   ctx.fillStyle = "rgb(236,240,244)";
@@ -1153,40 +1354,19 @@ function compositeWithMatte(
     ctx.drawImage(body, 0, 0);
     return c;
   }
-  const mask = document.createElement("canvas");
-  mask.width = w;
-  mask.height = h;
-  const mctx = mask.getContext("2d")!;
-  const id = mctx.createImageData(w, h);
+  const comp = ctx.getImageData(0, 0, w, h);
+  const bd = body.getContext("2d")!.getImageData(0, 0, w, h).data;
+  const od = comp.data;
   for (let i = 0; i < w * h; i++) {
-    const a = Math.round(clamp(alpha[i]!, 0, 1) * 255);
-    id.data[i * 4 + 3] = a;
+    const a = clamp(alpha[i]!, 0, 1);
+    if (a <= 0) continue;
+    const p = i * 4;
+    const inv = 1 - a;
+    od[p] = Math.round(od[p]! * inv + bd[p]! * a);
+    od[p + 1] = Math.round(od[p + 1]! * inv + bd[p + 1]! * a);
+    od[p + 2] = Math.round(od[p + 2]! * inv + bd[p + 2]! * a);
   }
-  mctx.putImageData(id, 0, 0);
-  const bodyLayer = document.createElement("canvas");
-  bodyLayer.width = w;
-  bodyLayer.height = h;
-  const bctx = bodyLayer.getContext("2d")!;
-  bctx.drawImage(body, 0, 0);
-  bctx.globalCompositeOperation = "destination-in";
-  bctx.drawImage(mask, 0, 0);
-  ctx.drawImage(bodyLayer, 0, 0);
-  return c;
-}
-
-function gradedBodyPlate(
-  clean: CanvasImageSource,
-  alpha: Float32Array | null,
-  w: number,
-  h: number
-): HTMLCanvasElement {
-  const c = drawSourceToCanvas(clean, w, h);
-  const ctx = c.getContext("2d")!;
-  const img = ctx.getImageData(0, 0, w, h);
-  if (!alpha) return c;
-  const palette = scenePaletteFromImageData(img.data, alpha, w, h);
-  gradeBodyImageData(img.data, alpha, w, h, palette);
-  ctx.putImageData(img, 0, 0);
+  ctx.putImageData(comp, 0, 0);
   return c;
 }
 
@@ -1210,10 +1390,10 @@ export function buildKyleeBehindPlate(
   w = FROST_W,
   h = FROST_H
 ): HTMLCanvasElement {
-  const { src, alpha, palette } = sceneContext(clean, matte, w, h);
   if (source === "ascii") {
     return renderAsciiBackground(clean, w, h);
   }
+  const { src, alpha, palette } = sceneContext(clean, matte, w, h);
   if (source === "color_bands") {
     const bands = renderColorBandBackground(palette, w, h);
     drawDottedGuidesOnCanvas(bands, alpha, w, h);
@@ -1229,32 +1409,55 @@ export function buildKyleePeekPlate(
   w = FROST_W,
   h = FROST_H
 ): HTMLCanvasElement {
-  const { src, alpha, palette } = sceneContext(clean, matte, w, h);
-  const bodyNatural = src;
-  const bodyGraded = gradedBodyPlate(clean, alpha, w, h);
+  const src = drawSourceToCanvas(clean, w, h);
+  const ctx = src.getContext("2d")!;
+  const img = ctx.getImageData(0, 0, w, h);
+  const alpha = alphaGridFromMatte(matte, w, h);
+  const palette = scenePaletteFromImageData(img.data, alpha, w, h);
 
-  if (source === "scene" || source === "clean") return bodyNatural;
-  if (source === "body_graded") return bodyGraded;
+  if (source === "scene" || source === "clean") return src;
+
+  let bodyGraded: HTMLCanvasElement | null = null;
+  const gradedBody = () => {
+    if (bodyGraded) return bodyGraded;
+    const gradedData = new Uint8ClampedArray(img.data);
+    if (alpha) gradeBodyImageData(gradedData, alpha, w, h, palette);
+    const c = document.createElement("canvas");
+    c.width = w;
+    c.height = h;
+    c.getContext("2d")!.putImageData(
+      new ImageData(gradedData, w, h),
+      0,
+      0
+    );
+    bodyGraded = c;
+    return c;
+  };
+
+  if (source === "body_graded") {
+    if (alpha) gradeBodyImageData(img.data, alpha, w, h, palette);
+    ctx.putImageData(img, 0, 0);
+    return src;
+  }
 
   if (source === "ascii") {
     const bg = renderAsciiBackground(clean, w, h);
-    return compositeWithMatte(bg, bodyNatural, alpha, w, h);
+    return compositeWithMatte(bg, src, alpha, w, h);
   }
   if (source === "ascii_graded") {
     const bg = renderAsciiBackground(clean, w, h);
-    return compositeWithMatte(bg, bodyGraded, alpha, w, h);
+    return compositeWithMatte(bg, gradedBody(), alpha, w, h);
   }
 
   if (source === "color_bands" || source === "color_bands_graded") {
     const bg = renderColorBandBackground(palette, w, h);
-    const body =
-      source === "color_bands_graded" ? bodyGraded : bodyNatural;
+    const body = source === "color_bands_graded" ? gradedBody() : src;
     const comp = compositeWithMatte(bg, body, alpha, w, h);
     drawDottedGuidesOnCanvas(comp, alpha, w, h);
     return comp;
   }
 
-  return bodyNatural;
+  return src;
 }
 
 /** UI labels for Mova frost-lab source pickers. */
