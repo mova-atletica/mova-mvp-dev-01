@@ -1,0 +1,334 @@
+#!/usr/bin/env python3
+"""Render Kylee peek-window stills from cached outdoor crest frames.
+
+Frosted behind plate, sharp rectangular peek. Inside keeps the body in the
+window. Outside lets the person matte spill past an open edge. Cross leaves
+the body mostly in the frost, sharp only where the window cuts it.
+No skeleton and no frost warm wash.
+"""
+
+from __future__ import annotations
+
+import json
+from pathlib import Path
+
+import cv2
+import numpy as np
+
+from render_stills import (
+    GHOST_LAGS_SEC,
+    ascii_background,
+    composite,
+    ghost_layer,
+    grade_body,
+    load_rgb,
+    save_rgb,
+    scene_palette,
+)
+
+WORK = Path(".tmp/kylee-stills-work")
+OUT = Path(".tmp/kylee-frost-stills/peek")
+BLEED_MIN = 220
+
+CLIPS = (
+    "kylee-yoga-inversion-01",
+    "kylee-yoga-inversion-2",
+    "kylee-yoga-5-back",
+)
+
+
+def frost_color(rgb: np.ndarray, blur: float = 26.0, grain: float = 8.0) -> np.ndarray:
+    """Color frost: edge-clamped blur, light grain, scene color kept."""
+    h, w = rgb.shape[:2]
+    pad = int(blur * 2)
+    padded = cv2.copyMakeBorder(rgb, pad, pad, pad, pad, cv2.BORDER_REPLICATE)
+    blurred = cv2.GaussianBlur(padded, (0, 0), max(blur * 0.55, 0.8))
+    out = blurred[pad : pad + h, pad : pad + w].astype(np.float32)
+    if grain > 0:
+        noise = np.random.default_rng(7).normal(0.0, grain, out.shape[:2])
+        out += noise[..., None]
+    return np.clip(out, 0, 255).astype(np.uint8)
+
+
+def body_box(alpha: np.ndarray) -> tuple[int, int, int, int]:
+    ys, xs = np.where(alpha > 0.45)
+    return int(xs.min()), int(ys.min()), int(xs.max()), int(ys.max())
+
+
+def rect_px(w: int, h: int, x: float, y: float, wf: float, hf: float) -> tuple[int, int, int, int]:
+    x0 = int(np.clip(round(w * x), 0, w - 2))
+    y0 = int(np.clip(round(h * y), 0, h - 2))
+    x1 = int(np.clip(x0 + round(w * wf), x0 + 2, w))
+    y1 = int(np.clip(y0 + round(h * hf), y0 + 2, h))
+    return x0, y0, x1, y1
+
+
+def clamp_win(x: float, y: float, wf: float, hf: float) -> tuple[float, float, float, float]:
+    x = float(np.clip(x, 0.02, 0.90))
+    y = float(np.clip(y, 0.02, 0.90))
+    wf = float(np.clip(wf, 0.10, 0.98 - x))
+    hf = float(np.clip(hf, 0.10, 0.98 - y))
+    return x, y, wf, hf
+
+
+def contain_window(alpha: np.ndarray, pad_x: float, pad_y: float) -> tuple[float, float, float, float]:
+    """Window that keeps the body inside, with fractional padding around the box."""
+    h, w = alpha.shape
+    x0, y0, x1, y1 = body_box(alpha)
+    left = max(0.02, x0 / w - pad_x)
+    top = max(0.02, y0 / h - pad_y)
+    right = min(0.98, x1 / w + pad_x)
+    bot = min(0.98, y1 / h + pad_y)
+    return left, top, right - left, bot - top
+
+
+def bleed_mask(
+    h: int,
+    w: int,
+    rect: tuple[int, int, int, int],
+    edges: tuple[str, ...],
+    bleed_px: int,
+) -> np.ndarray:
+    x0, y0, x1, y1 = rect
+    mask = np.zeros((h, w), dtype=bool)
+    open_edges = set(edges)
+    right = min(bleed_px, w - x1) if "right" in open_edges else 0
+    left = min(bleed_px, x0) if "left" in open_edges else 0
+    bottom = min(bleed_px, h - y1) if "bottom" in open_edges else 0
+    top = min(bleed_px, y0) if "top" in open_edges else 0
+    if right:
+        mask[max(0, y0 - top) : min(h, y1 + bottom), x1 : x1 + right] = True
+    if left:
+        mask[max(0, y0 - top) : min(h, y1 + bottom), x0 - left : x0] = True
+    if bottom:
+        mask[y1 : y1 + bottom, max(0, x0 - left) : min(w, x1 + right)] = True
+    if top:
+        mask[y0 - top : y0, max(0, x0 - left) : min(w, x1 + right)] = True
+    return mask
+
+
+def bleed_reach(alpha: np.ndarray, rect: tuple[int, int, int, int], edges: tuple[str, ...]) -> int:
+    """Pixels needed for the spill to reach the far side of the body."""
+    if not edges:
+        return 0
+    x0, y0, x1, y1 = rect
+    bx0, by0, bx1, by1 = body_box(alpha)
+    need = BLEED_MIN
+    if "bottom" in edges:
+        need = max(need, by1 - y1 + 18)
+    if "top" in edges:
+        need = max(need, y0 - by0 + 18)
+    if "right" in edges:
+        need = max(need, bx1 - x1 + 18)
+    if "left" in edges:
+        need = max(need, x0 - bx0 + 18)
+    return int(max(0, need))
+
+
+def draw_frame(rgb: np.ndarray, rect: tuple[int, int, int, int], border: int = 2) -> np.ndarray:
+    img = rgb.copy()
+    x0, y0, x1, y1 = rect
+    cv2.rectangle(img, (x0, y0), (x1 - 1, y1 - 1), (255, 255, 255), border)
+    return img
+
+
+def compose_peek(
+    behind: np.ndarray,
+    peek_plate: np.ndarray,
+    alpha: np.ndarray,
+    rect: tuple[int, int, int, int],
+    edges: tuple[str, ...],
+    bleed_px: int,
+    spill: bool,
+    blur: float,
+    grain: float,
+) -> np.ndarray:
+    h, w = alpha.shape
+    out = frost_color(behind, blur=blur, grain=grain)
+    x0, y0, x1, y1 = rect
+    out[y0:y1, x0:x1] = peek_plate[y0:y1, x0:x1]
+    out = draw_frame(out, rect)
+    if spill and edges and bleed_px > 0:
+        band = bleed_mask(h, w, rect, edges, bleed_px)
+        body = band & (alpha > 0.18)
+        a = np.clip(alpha, 0.0, 1.0)[..., None]
+        spilled = peek_plate.astype(np.float32) * a + out.astype(np.float32) * (1.0 - a)
+        out = np.where(body[..., None], spilled, out).astype(np.uint8)
+        # Body crosses the chrome, same as the lab matte spill.
+        edge = np.zeros((h, w), dtype=bool)
+        edge[y0:y1, x0:x1] = True
+        cross = edge & (alpha > 0.45)
+        out = np.where(cross[..., None], peek_plate, out)
+    return out
+
+
+def load_clip(slug: str) -> dict:
+    src = load_rgb(WORK / f"{slug}_src.jpg")
+    alpha = cv2.imread(str(WORK / f"{slug}_alpha.png"), cv2.IMREAD_GRAYSCALE).astype(np.float32) / 255.0
+    palette = scene_palette(src, alpha)
+    graded = grade_body(src, alpha, palette)
+    ascii_bg = ascii_background(src)
+    ghosts_scene = src.copy()
+    ghosts = []
+    for i, _lag in enumerate(GHOST_LAGS_SEC):
+        grgb = load_rgb(WORK / f"{slug}_ghost{i}.jpg")
+        galpha = cv2.imread(str(WORK / f"{slug}_ghost{i}_alpha.png"), cv2.IMREAD_GRAYSCALE).astype(np.float32) / 255.0
+        ghosts.append((grgb, galpha, int(12 + i * 10)))
+    for grgb, galpha, dx in reversed(ghosts):
+        gbody, ga = ghost_layer(grgb, galpha, opacity=0.42 if dx < 20 else 0.28, dx=dx)
+        ghosts_scene = composite(ghosts_scene, gbody, ga)
+    scene_graded = composite(src, graded, alpha)
+    ascii_clean = composite(ascii_bg, src, alpha)
+    ascii_graded = composite(ascii_bg, graded, alpha)
+    scene_ghosts = composite(ghosts_scene, graded, alpha)
+    return {
+        "src": src,
+        "alpha": alpha,
+        "ascii_bg": ascii_bg,
+        "plates": {
+            "scene-clean": src,
+            "scene-graded": scene_graded,
+            "scene-ghosts": scene_ghosts,
+            "ascii-clean": ascii_clean,
+            "ascii-graded": ascii_graded,
+        },
+        "behind": {
+            "scene": src,
+            "ascii": ascii_bg,
+        },
+    }
+
+
+def body_fracs(alpha: np.ndarray) -> dict[str, float]:
+    h, w = alpha.shape
+    x0, y0, x1, y1 = body_box(alpha)
+    fx0, fy0, fx1, fy1 = x0 / w, y0 / h, x1 / w, y1 / h
+    return {
+        "x0": fx0,
+        "y0": fy0,
+        "x1": fx1,
+        "y1": fy1,
+        "cx": (fx0 + fx1) / 2,
+        "cy": (fy0 + fy1) / 2,
+        "bw": fx1 - fx0,
+        "bh": fy1 - fy0,
+    }
+
+
+def shots_for(slug: str, alpha: np.ndarray) -> list[dict]:
+    b = body_fracs(alpha)
+    large = contain_window(alpha, 0.10, 0.07)
+    medium = contain_window(alpha, 0.035, 0.028)
+    # High window covers the feet and cuts through the legs.
+    high = clamp_win(b["cx"] - 0.15, b["y0"] - 0.035, 0.30, 0.22)
+    # Low window covers the hands and cuts through the torso.
+    low = clamp_win(b["cx"] - 0.15, b["y1"] - 0.30, 0.30, 0.34)
+    # Left edge cuts the body; the window stays wide enough for the ghost trail on the right.
+    left = clamp_win(b["cx"] - 0.05, b["cy"] - 0.22, b["bw"] + 0.12, 0.46)
+    right = clamp_win(b["cx"] - 0.02, b["cy"] - 0.20, b["bw"] * 0.55 + 0.10, 0.44)
+    small_high = clamp_win(b["cx"] - 0.12, b["y0"] - 0.02, 0.24, 0.15)
+    # Small window sits off-center so the handstand is not boxed in the middle.
+    cross = clamp_win(b["x0"] - 0.03, b["cy"] - 0.07, 0.16, 0.15)
+    cross_right = clamp_win(b["cx"] - 0.01, b["cy"] - 0.08, 0.16, 0.16)
+    large_right = clamp_win(b["cx"] - 0.04, b["y0"] - 0.04, 0.42, b["bh"] + 0.10)
+
+    if slug == "kylee-yoga-inversion-01":
+        return [
+            {"size": "large", "loc": "center", "mode": "inside", "win": large, "behind": "scene", "peek": "scene-clean", "edges": ()},
+            {"size": "large", "loc": "center", "mode": "inside", "win": large, "behind": "ascii", "peek": "ascii-graded", "edges": ()},
+            {"size": "medium", "loc": "center", "mode": "inside", "win": medium, "behind": "scene", "peek": "scene-graded", "edges": ()},
+            {"size": "medium", "loc": "high", "mode": "outside", "win": high, "behind": "scene", "peek": "scene-clean", "edges": ("bottom",)},
+            {"size": "medium", "loc": "low", "mode": "outside", "win": low, "behind": "ascii", "peek": "ascii-graded", "edges": ("top",)},
+            {"size": "medium", "loc": "left", "mode": "outside", "win": left, "behind": "scene", "peek": "scene-ghosts", "edges": ("left",)},
+            {"size": "small", "loc": "high", "mode": "outside", "win": small_high, "behind": "ascii", "peek": "ascii-clean", "edges": ("bottom",)},
+            {"size": "small", "loc": "right", "mode": "outside", "win": cross_right, "behind": "scene", "peek": "scene-clean", "edges": ()},
+            {"size": "large", "loc": "right", "mode": "outside", "win": large_right, "behind": "scene", "peek": "scene-ghosts", "edges": ("left",)},
+        ]
+    if slug == "kylee-yoga-inversion-2":
+        return [
+            {"size": "large", "loc": "center", "mode": "inside", "win": large, "behind": "scene", "peek": "scene-graded", "edges": ()},
+            {"size": "medium", "loc": "left", "mode": "outside", "win": left, "behind": "scene", "peek": "scene-ghosts", "edges": ("left",)},
+            {"size": "small", "loc": "high", "mode": "outside", "win": small_high, "behind": "ascii", "peek": "ascii-graded", "edges": ("bottom",)},
+            {"size": "small", "loc": "right", "mode": "outside", "win": cross_right, "behind": "scene", "peek": "scene-clean", "edges": ()},
+        ]
+    return [
+        {"size": "large", "loc": "center", "mode": "inside", "win": large, "behind": "ascii", "peek": "ascii-graded", "edges": ()},
+        {"size": "medium", "loc": "low", "mode": "outside", "win": low, "behind": "scene", "peek": "scene-ghosts", "edges": ("top",)},
+        {"size": "medium", "loc": "right", "mode": "outside", "win": right, "behind": "scene", "peek": "scene-clean", "edges": ("left",)},
+        {"size": "small", "loc": "left", "mode": "outside", "win": cross, "behind": "ascii", "peek": "ascii-clean", "edges": ()},
+    ]
+
+
+def matte_outside_frac(alpha: np.ndarray, rect: tuple[int, int, int, int]) -> float:
+    body = alpha > 0.45
+    if not body.any():
+        return 1.0
+    x0, y0, x1, y1 = rect
+    inside = np.zeros_like(body)
+    inside[y0:y1, x0:x1] = True
+    return float((body & ~inside).sum() / body.sum())
+
+
+def window_hits_body(alpha: np.ndarray, rect: tuple[int, int, int, int]) -> bool:
+    x0, y0, x1, y1 = rect
+    return bool((alpha[y0:y1, x0:x1] > 0.45).any())
+
+
+def main() -> None:
+    OUT.mkdir(parents=True, exist_ok=True)
+    for old in OUT.glob("*.jpg"):
+        old.unlink()
+    manifest = []
+    for slug in CLIPS:
+        clip = load_clip(slug)
+        alpha = clip["alpha"]
+        h, w = alpha.shape
+        for shot in shots_for(slug, alpha):
+            rect = rect_px(w, h, *shot["win"])
+            spill = shot["mode"] == "outside" and bool(shot["edges"])
+            ascii_behind = shot["behind"] == "ascii"
+            bleed_px = bleed_reach(alpha, rect, shot["edges"]) if spill else 0
+            image = compose_peek(
+                clip["behind"][shot["behind"]],
+                clip["plates"][shot["peek"]],
+                alpha,
+                rect,
+                shot["edges"],
+                bleed_px,
+                spill,
+                blur=5.5 if ascii_behind else 26.0,
+                grain=3.0 if ascii_behind else 8.0,
+            )
+            outside = matte_outside_frac(alpha, rect)
+            name = (
+                f"{slug}_{shot['size']}_{shot['loc']}_{shot['mode']}"
+                f"_{shot['peek']}.jpg"
+            )
+            dest = OUT / name
+            save_rgb(dest, image)
+            manifest.append(
+                {
+                    "path": str(dest),
+                    "clip": slug,
+                    "size": shot["size"],
+                    "location": shot["loc"],
+                    "mode": shot["mode"],
+                    "behind": shot["behind"],
+                    "peek": shot["peek"],
+                    "bleed": list(shot["edges"]),
+                    "bleed_px": bleed_px,
+                    "window": [round(v, 3) for v in shot["win"]],
+                    "matte_outside": round(outside, 3),
+                    "window_hits_body": window_hits_body(alpha, rect),
+                }
+            )
+            print(
+                f"{name} outside={outside:.3f} hit={window_hits_body(alpha, rect)} bleed={bleed_px}",
+                flush=True,
+            )
+    (OUT / "manifest.json").write_text(json.dumps(manifest, indent=2), encoding="utf-8")
+    print(f"wrote {len(manifest)} peek stills to {OUT}")
+
+
+if __name__ == "__main__":
+    main()
