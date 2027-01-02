@@ -62,6 +62,11 @@ export function isKyleeBehindPlate(source: FrostSource): boolean {
   );
 }
 
+/** Approved stills keep ASCII / band fields sharp (no frost blur on those plates). */
+export function isSharpStylizedBehind(source: FrostSource): boolean {
+  return source === "ascii" || source === "color_bands";
+}
+
 export function isKyleePeekPlate(source: FrostSource): boolean {
   return (
     source === "body_graded" ||
@@ -329,30 +334,215 @@ function hsvToRgb(h: number, s: number, v: number): [number, number, number] {
   ];
 }
 
-function dilate3(mask: Uint8Array, w: number, h: number, iters: number): Uint8Array {
-  let cur = mask;
+type RegionBox = { x0: number; y0: number; x1: number; y1: number };
+
+function regionForMask(mask: Uint8Array, w: number, h: number, pad: number): RegionBox {
+  let x0 = w;
+  let y0 = h;
+  let x1 = -1;
+  let y1 = -1;
+  for (let y = 0; y < h; y++) {
+    for (let x = 0; x < w; x++) {
+      if (!mask[y * w + x]) continue;
+      x0 = Math.min(x0, x);
+      y0 = Math.min(y0, y);
+      x1 = Math.max(x1, x);
+      y1 = Math.max(y1, y);
+    }
+  }
+  if (x1 < 0) return { x0: 0, y0: 0, x1: w - 1, y1: h - 1 };
+  return {
+    x0: Math.max(0, x0 - pad),
+    y0: Math.max(0, y0 - pad),
+    x1: Math.min(w - 1, x1 + pad),
+    y1: Math.min(h - 1, y1 + pad),
+  };
+}
+
+/** cv2.dilate(seed) & allow — matches render_stills.grow(). */
+function growMask(
+  seed: Uint8Array,
+  allow: Uint8Array,
+  w: number,
+  h: number,
+  iters: number,
+  box: RegionBox
+): Uint8Array {
+  const cur = new Uint8Array(w * h);
+  const nxt = new Uint8Array(w * h);
+  for (let i = 0; i < w * h; i++) cur[i] = seed[i] ? 1 : 0;
   for (let t = 0; t < iters; t++) {
-    const nxt = new Uint8Array(cur.length);
-    for (let y = 0; y < h; y++) {
-      for (let x = 0; x < w; x++) {
-        let on = 0;
+    nxt.set(cur);
+    let changed = false;
+    for (let y = box.y0; y <= box.y1; y++) {
+      for (let x = box.x0; x <= box.x1; x++) {
+        const i = y * w + x;
+        if (!cur[i]) continue;
         for (let dy = -1; dy <= 1; dy++) {
           for (let dx = -1; dx <= 1; dx++) {
             const yy = y + dy;
             const xx = x + dx;
-            if (yy >= 0 && yy < h && xx >= 0 && xx < w && cur[yy * w + xx]) on = 1;
+            if (yy < 0 || yy >= h || xx < 0 || xx >= w) continue;
+            const j = yy * w + xx;
+            if (allow[j] && !nxt[j]) {
+              nxt[j] = 1;
+              changed = true;
+            }
           }
         }
-        nxt[y * w + x] = on;
       }
     }
-    cur = nxt;
+    if (!changed) break;
+    cur.set(nxt);
   }
   return cur;
 }
 
-function morphClose5(mask: Uint8Array, w: number, h: number): Uint8Array {
-  return dilate3(dilate3(mask, w, h, 2), w, h, 2);
+function dilateBox5(mask: Uint8Array, w: number, h: number, box: RegionBox): Uint8Array {
+  const out = new Uint8Array(w * h);
+  const r = 2;
+  for (let y = box.y0; y <= box.y1; y++) {
+    for (let x = box.x0; x <= box.x1; x++) {
+      let on = false;
+      for (let dy = -r; dy <= r && !on; dy++) {
+        for (let dx = -r; dx <= r && !on; dx++) {
+          const yy = y + dy;
+          const xx = x + dx;
+          if (yy < 0 || yy >= h || xx < 0 || xx >= w) continue;
+          if (mask[yy * w + xx]) on = true;
+        }
+      }
+      if (on) out[y * w + x] = 1;
+    }
+  }
+  return out;
+}
+
+function erodeBox5(mask: Uint8Array, w: number, h: number, box: RegionBox): Uint8Array {
+  const out = new Uint8Array(w * h);
+  const r = 2;
+  for (let y = box.y0; y <= box.y1; y++) {
+    for (let x = box.x0; x <= box.x1; x++) {
+      const i = y * w + x;
+      if (!mask[i]) continue;
+      let ok = true;
+      for (let dy = -r; dy <= r && ok; dy++) {
+        for (let dx = -r; dx <= r && ok; dx++) {
+          const yy = y + dy;
+          const xx = x + dx;
+          if (yy < 0 || yy >= h || xx < 0 || xx >= w) {
+            ok = false;
+            continue;
+          }
+          if (!mask[yy * w + xx]) ok = false;
+        }
+      }
+      if (ok) out[i] = 1;
+    }
+  }
+  return out;
+}
+
+function morphClose5(mask: Uint8Array, w: number, h: number, box: RegionBox): Uint8Array {
+  return erodeBox5(dilateBox5(mask, w, h, box), w, h, box);
+}
+
+function dropSmallComponents(mask: Uint8Array, w: number, h: number, minArea: number) {
+  const labels = new Int32Array(w * h).fill(-1);
+  let next = 0;
+  const areas: number[] = [];
+  const dirs = [
+    [-1, 0],
+    [1, 0],
+    [0, -1],
+    [0, 1],
+    [-1, -1],
+    [-1, 1],
+    [1, -1],
+    [1, 1],
+  ];
+  for (let y = 0; y < h; y++) {
+    for (let x = 0; x < w; x++) {
+      const i = y * w + x;
+      if (!mask[i] || labels[i]! >= 0) continue;
+      const id = next++;
+      let area = 0;
+      const stack = [i];
+      labels[i] = id;
+      while (stack.length) {
+        const p = stack.pop()!;
+        area++;
+        const py = Math.floor(p / w);
+        const px = p % w;
+        for (const [dy, dx] of dirs) {
+          const yy = py + dy;
+          const xx = px + dx;
+          if (yy < 0 || yy >= h || xx < 0 || xx >= w) continue;
+          const j = yy * w + xx;
+          if (!mask[j] || labels[j]! >= 0) continue;
+          labels[j] = id;
+          stack.push(j);
+        }
+      }
+      areas[id] = area;
+    }
+  }
+  for (let i = 0; i < w * h; i++) {
+    if (labels[i]! < 0 || areas[labels[i]!]! >= minArea) continue;
+    mask[i] = 0;
+  }
+}
+
+function rgbYCrcb(r: number, g: number, b: number) {
+  const y = 0.299 * r + 0.587 * g + 0.114 * b;
+  const cr = (r - y) * 0.713 + 128;
+  return { y, cr };
+}
+
+let maskSrcCanvas: HTMLCanvasElement | null = null;
+let maskDstCanvas: HTMLCanvasElement | null = null;
+
+function ensureMaskCanvases(w: number, h: number) {
+  if (!maskSrcCanvas || maskSrcCanvas.width !== w || maskSrcCanvas.height !== h) {
+    maskSrcCanvas = document.createElement("canvas");
+    maskSrcCanvas.width = w;
+    maskSrcCanvas.height = h;
+    maskDstCanvas = document.createElement("canvas");
+    maskDstCanvas.width = w;
+    maskDstCanvas.height = h;
+  }
+}
+
+function softenMask(mask: Float32Array, w: number, h: number): Float32Array {
+  ensureMaskCanvases(w, h);
+  const srcCtx = maskSrcCanvas!.getContext("2d")!;
+  const dstCtx = maskDstCanvas!.getContext("2d")!;
+  const img = srcCtx.createImageData(w, h);
+  for (let i = 0; i < w * h; i++) {
+    const v = Math.round(clamp(mask[i]!, 0, 1) * 255);
+    const p = i * 4;
+    img.data[p] = 255;
+    img.data[p + 1] = 255;
+    img.data[p + 2] = 255;
+    img.data[p + 3] = v;
+  }
+  srcCtx.putImageData(img, 0, 0);
+  dstCtx.clearRect(0, 0, w, h);
+  dstCtx.filter = "blur(2px)";
+  dstCtx.drawImage(maskSrcCanvas!, 0, 0);
+  dstCtx.filter = "none";
+  const out = dstCtx.getImageData(0, 0, w, h).data;
+  const result = new Float32Array(w * h);
+  for (let i = 0; i < w * h; i++) {
+    result[i] = clamp(out[i * 4 + 3]! / 255, 0, 1);
+  }
+  return result;
+}
+
+function boolFromAlpha(alpha: Float32Array, w: number, h: number, thresh: number) {
+  const out = new Uint8Array(w * h);
+  for (let i = 0; i < w * h; i++) out[i] = alpha[i]! > thresh ? 1 : 0;
+  return out;
 }
 
 function classifyRegions(
@@ -361,163 +551,154 @@ function classifyRegions(
   w: number,
   h: number
 ): { skin: Float32Array; cloth: Float32Array; hair: Float32Array } {
-  const skin = new Float32Array(w * h);
-  const cloth = new Float32Array(w * h);
-  const hair = new Float32Array(w * h);
-  const person = new Uint8Array(w * h);
-  let yMin = h,
-    yMax = 0;
-  for (let y = 0; y < h; y++) {
-    for (let x = 0; x < w; x++) {
-      const i = y * w + x;
-      if (alpha[i]! > 0.28) {
-        person[i] = 1;
-        yMin = Math.min(yMin, y);
-        yMax = Math.max(yMax, y);
-      }
-    }
-  }
-  const bodyH = Math.max(1, yMax - yMin);
-  const blueSeed = new Uint8Array(w * h);
-  const paleSeed = new Uint8Array(w * h);
-  const darkMass = new Uint8Array(w * h);
-  const headZone = new Uint8Array(w * h);
+  const person = boolFromAlpha(alpha, w, h, 0.28);
+  const box = regionForMask(person, w, h, 22);
+  const hsvS = new Float32Array(w * h);
+  const hsvV = new Float32Array(w * h);
+  const crMap = new Float32Array(w * h);
+  const rMap = new Float32Array(w * h);
+  const bMap = new Float32Array(w * h);
 
-  for (let y = 0; y < h; y++) {
-    for (let x = 0; x < w; x++) {
-      const i = y * w + x;
-      if (!person[i]) continue;
-      const p = i * 4;
-      const r = data[p]!;
-      const g = data[p + 1]!;
-      const bch = data[p + 2]!;
-      const [, ss, vv] = rgbToHsv(r, g, bch);
-      const cr = 128 + (r - bch) * 0.5;
-      if (bch > r + 16 && cr < 130 && ss > 36) blueSeed[i] = 1;
-      if (vv > 146 && ss < 50 && cr < 141) paleSeed[i] = 1;
-      if (vv < 58) darkMass[i] = 1;
-    }
-  }
-
-  const lowerStart = yMin + Math.floor(0.62 * bodyH);
-  const upperEnd = yMin + Math.floor(0.38 * bodyH);
-  let darkLower = 0;
-  let darkUpper = 0;
-  for (let y = 0; y < h; y++) {
-    for (let x = 0; x < w; x++) {
-      const i = y * w + x;
-      if (!darkMass[i]) continue;
-      if (y >= lowerStart) darkLower++;
-      if (y <= upperEnd) darkUpper++;
-    }
-  }
-  const inverted = darkLower >= darkUpper;
-  for (let y = 0; y < h; y++) {
-    for (let x = 0; x < w; x++) {
-      const i = y * w + x;
-      if (inverted ? y >= lowerStart : y <= upperEnd) headZone[i] = 1;
-    }
-  }
-
-  const blueKit = new Uint8Array(w * h);
-  const paleKit = new Uint8Array(w * h);
+  let yTop = h;
+  let yBot = 0;
   for (let i = 0; i < w * h; i++) {
     if (!person[i]) continue;
+    const y = Math.floor(i / w);
+    yTop = Math.min(yTop, y);
+    yBot = Math.max(yBot, y);
     const p = i * 4;
     const r = data[p]!;
     const g = data[p + 1]!;
-    const bch = data[p + 2]!;
-    const [, ss, vv] = rgbToHsv(r, g, bch);
-    const cr = 128 + (r - bch) * 0.5;
-    if (blueSeed[i] || (bch > r + 10 && cr < 132 && ss > 28)) blueKit[i] = 1;
-    if (paleSeed[i] || (vv > 112 && ss < 68 && cr < 144)) paleKit[i] = 1;
+    const b = data[p + 2]!;
+    rMap[i] = r;
+    bMap[i] = b;
+    const [, s, v] = rgbToHsv(r, g, b);
+    hsvS[i] = s;
+    hsvV[i] = v;
+    crMap[i] = rgbYCrcb(r, g, b).cr;
   }
-  const blueG = dilate3(blueKit, w, h, 10);
-  const paleG = dilate3(paleKit, w, h, 20);
+  const bodyH = Math.max(1, yBot - yTop);
+
+  const blueSeed = new Uint8Array(w * h);
+  const paleSeed = new Uint8Array(w * h);
+  const darkMass = new Uint8Array(w * h);
+  for (let i = 0; i < w * h; i++) {
+    if (!person[i]) continue;
+    const r = rMap[i]!;
+    const b = bMap[i]!;
+    const cr = crMap[i]!;
+    const s = hsvS[i]!;
+    const v = hsvV[i]!;
+    if (b > r + 16 && cr < 130 && s > 36) blueSeed[i] = 1;
+    if (v > 146 && s < 50 && cr < 141) paleSeed[i] = 1;
+    if (v < 58) darkMass[i] = 1;
+  }
+
+  const blueAllow = new Uint8Array(w * h);
+  const paleAllow = new Uint8Array(w * h);
+  for (let i = 0; i < w * h; i++) {
+    if (!person[i]) continue;
+    const r = rMap[i]!;
+    const b = bMap[i]!;
+    const cr = crMap[i]!;
+    const s = hsvS[i]!;
+    const v = hsvV[i]!;
+    if (b > r + 10 && cr < 132 && s > 28) blueAllow[i] = 1;
+    if (v > 112 && s < 68 && cr < 144) paleAllow[i] = 1;
+  }
+  const blueKit = growMask(blueSeed, blueAllow, w, h, 10, box);
+  const paleKit = growMask(paleSeed, paleAllow, w, h, 20, box);
+
+  const lower = new Uint8Array(w * h);
+  const upper = new Uint8Array(w * h);
+  const headZone = new Uint8Array(w * h);
+  const lowerY = yTop + Math.floor(0.62 * bodyH);
+  const upperY = yTop + Math.floor(0.38 * bodyH);
+  let darkLower = 0;
+  let darkUpper = 0;
+  for (let i = 0; i < w * h; i++) {
+    const y = Math.floor(i / w);
+    if (y >= lowerY) lower[i] = 1;
+    if (y <= upperY) upper[i] = 1;
+    if (darkMass[i] && lower[i]) darkLower++;
+    if (darkMass[i] && upper[i]) darkUpper++;
+  }
+  const inverted = darkLower >= darkUpper;
+  for (let i = 0; i < w * h; i++) {
+    headZone[i] = inverted ? lower[i]! : upper[i]!;
+  }
+
   const hairSeed = new Uint8Array(w * h);
   for (let i = 0; i < w * h; i++) {
-    if (darkMass[i] && headZone[i] && person[i]) hairSeed[i] = 1;
+    if (darkMass[i] && headZone[i]) hairSeed[i] = 1;
   }
   const hairAllow = new Uint8Array(w * h);
   for (let i = 0; i < w * h; i++) {
     if (!person[i] || !headZone[i]) continue;
-    const p = i * 4;
-    const [, , vv] = rgbToHsv(data[p]!, data[p + 1]!, data[p + 2]!);
-    const cr = 128 + (data[p]! - data[p + 2]!) * 0.5;
-    if (vv < 64 && cr < 131) hairAllow[i] = 1;
+    if (hsvV[i]! < 64 && crMap[i]! < 131) hairAllow[i] = 1;
   }
-  let hairG = dilate3(hairSeed, w, h, 12);
-  for (let i = 0; i < w * h; i++) {
-    if (hairG[i] && !hairAllow[i]) hairG[i] = 0;
-  }
+  const hairMask = growMask(hairSeed, hairAllow, w, h, 12, box);
 
   const extremity = new Uint8Array(w * h);
-  const topExt = yMin + Math.floor(0.16 * bodyH);
-  const botExt = yMin + Math.floor(0.78 * bodyH);
-  for (let y = 0; y < h; y++) {
-    for (let x = 0; x < w; x++) {
-      const i = y * w + x;
-      if (y <= topExt || y >= botExt) extremity[i] = 1;
+  const topExt = yTop + Math.floor(0.16 * bodyH);
+  const botExt = yTop + Math.floor(0.78 * bodyH);
+  for (let i = 0; i < w * h; i++) {
+    const y = Math.floor(i / w);
+    if (y <= topExt || y >= botExt) extremity[i] = 1;
+  }
+
+  const darkSeed = new Uint8Array(w * h);
+  const darkAllow = new Uint8Array(w * h);
+  for (let i = 0; i < w * h; i++) {
+    if (darkMass[i] && !hairMask[i] && !extremity[i]) darkSeed[i] = 1;
+    if (person[i] && hsvV[i]! < 70 && !hairMask[i] && !extremity[i]) darkAllow[i] = 1;
+  }
+  const darkKit = growMask(darkSeed, darkAllow, w, h, 8, box);
+
+  const kitPre = new Uint8Array(w * h);
+  for (let i = 0; i < w * h; i++) {
+    if (
+      person[i] &&
+      (blueKit[i] || paleKit[i] || darkKit[i]) &&
+      !hairMask[i] &&
+      !extremity[i]
+    ) {
+      kitPre[i] = 1;
     }
   }
-
-  const darkKit = dilate3(
-    new Uint8Array(
-      darkMass.map((v, i) => (v && !hairG[i] && !extremity[i] ? 1 : 0))
-    ),
-    w,
-    h,
-    8
-  );
-
-  const kit = morphClose5(
-    new Uint8Array(
-      person.map((p, i) =>
-        p &&
-        (blueG[i] || paleG[i] || darkKit[i]) &&
-        !hairG[i] &&
-        !extremity[i]
-          ? 1
-          : 0
-      )
-    ),
-    w,
-    h
-  );
-
-  let skinU8 = new Uint8Array(w * h);
+  let kitClosed = morphClose5(kitPre, w, h, box);
+  const kit = new Uint8Array(w * h);
   for (let i = 0; i < w * h; i++) {
-    if (person[i] && !kit[i] && !hairG[i]) skinU8[i] = 1;
-  }
-  skinU8 = morphClose5(skinU8, w, h);
-
-  for (let i = 0; i < w * h; i++) {
-    if (person[i] && !hairG[i] && kit[i]) cloth[i] = 1;
-    if (skinU8[i] && person[i] && !hairG[i] && !kit[i]) skin[i] = 1;
-    if (hairG[i]) hair[i] = 1;
+    kit[i] =
+      kitClosed[i] && person[i] && !hairMask[i] && !extremity[i] ? 1 : 0;
   }
 
-  const soften = (m: Float32Array) => {
-    const out = new Float32Array(w * h);
-    for (let y = 0; y < h; y++) {
-      for (let x = 0; x < w; x++) {
-        let s = 0;
-        let n = 0;
-        for (let dy = -2; dy <= 2; dy++) {
-          for (let dx = -2; dx <= 2; dx++) {
-            const yy = y + dy;
-            const xx = x + dx;
-            if (yy < 0 || yy >= h || xx < 0 || xx >= w) continue;
-            s += m[yy * w + xx]!;
-            n++;
-          }
-        }
-        out[y * w + x] = clamp(s / n, 0, 1);
-      }
-    }
-    return out;
+  const skinPre = new Uint8Array(w * h);
+  for (let i = 0; i < w * h; i++) {
+    if (person[i] && !kit[i] && !hairMask[i]) skinPre[i] = 1;
+  }
+  const skinClosed = morphClose5(skinPre, w, h, box);
+  dropSmallComponents(skinClosed, w, h, 16);
+  const skinBool = new Uint8Array(w * h);
+  for (let i = 0; i < w * h; i++) {
+    skinBool[i] =
+      skinClosed[i] && person[i] && !hairMask[i] && !kit[i] ? 1 : 0;
+  }
+
+  const skin = new Float32Array(w * h);
+  const cloth = new Float32Array(w * h);
+  const hair = new Float32Array(w * h);
+  for (let i = 0; i < w * h; i++) {
+    if (skinBool[i]) skin[i] = 1;
+    else if (person[i] && !hairMask[i]) cloth[i] = 1;
+    if (hairMask[i]) hair[i] = 1;
+  }
+
+  return {
+    skin: softenMask(skin, w, h),
+    cloth: softenMask(cloth, w, h),
+    hair: softenMask(hair, w, h),
   };
-  return { skin: soften(skin), cloth: soften(cloth), hair: soften(hair) };
 }
 
 function interiorFalloff(alpha: Float32Array, w: number, h: number): Float32Array {
@@ -551,6 +732,10 @@ function interiorFalloff(alpha: Float32Array, w: number, h: number): Float32Arra
   return fall;
 }
 
+function mod180(v: number) {
+  return ((v % 180) + 180) % 180;
+}
+
 function shiftHsvRegion(
   data: Uint8ClampedArray,
   amount: Float32Array,
@@ -564,8 +749,8 @@ function shiftHsvRegion(
     if (a <= 0) continue;
     const p = i * 4;
     let [hh, ss, vv] = rgbToHsv(data[p]!, data[p + 1]!, data[p + 2]!);
-    let dh = ((hue - hh + 90) % 180) - 90;
-    hh = (hh + dh * a + 180) % 180;
+    const dh = mod180(hue - hh + 90) - 90;
+    hh = mod180(hh + dh * a);
     ss = clamp(ss * (1 - a) + clamp(ss * satBoost, 0, 255) * a, 0, 255);
     const [r, g, b] = hsvToRgb(hh, ss, vv);
     data[p] = r;
@@ -670,20 +855,28 @@ export function gradeBodyImageData(
 
   const skinAmt = new Float32Array(w * h);
   const clothAmt = new Float32Array(w * h);
+  const skinShift = new Float32Array(w * h);
+  const clothShift = new Float32Array(w * h);
+  const skinPaintAmt = new Float32Array(w * h);
+  const clothPaintAmt = new Float32Array(w * h);
   for (let i = 0; i < w * h; i++) {
     skinAmt[i] = skin[i]! * fall[i]!;
     clothAmt[i] = cloth[i]! * fall[i]!;
+    skinShift[i] = skinAmt[i]! * 0.96;
+    clothShift[i] = clothAmt[i]! * 0.94;
+    skinPaintAmt[i] = skinAmt[i]! * 0.78;
+    clothPaintAmt[i] = clothAmt[i]! * 0.68;
   }
 
   const graded = new Uint8ClampedArray(data);
-  shiftHsvRegion(graded, skinAmt, skinHue, 1.68, w, h);
-  shiftHsvRegion(graded, clothAmt, clothHue, 1.48, w, h);
+  shiftHsvRegion(graded, skinShift, skinHue, 1.68, w, h);
+  shiftHsvRegion(graded, clothShift, clothHue, 1.48, w, h);
   for (let i = 0; i < w * h; i++) {
     const clothA = clamp(clothAmt[i]! * 0.96, 0, 1);
     if (clothA <= 0) continue;
     const p = i * 4;
     let [hh, ss, vv] = rgbToHsv(graded[p]!, graded[p + 1]!, graded[p + 2]!);
-    hh = (hh * (1 - clothA) + clothHue * clothA) % 180;
+    hh = mod180(hh * (1 - clothA) + clothHue * clothA);
     ss = clamp(ss * (1 - clothA) + Math.max(ss, 108) * clothA, 0, 255);
     const [r, g, b] = hsvToRgb(hh, ss, vv);
     graded[p] = r;
@@ -695,8 +888,8 @@ export function gradeBodyImageData(
   shiftHsvRegion(graded, hairAmt, 110, 1.12, w, h);
 
   const painted = new Uint8ClampedArray(data);
-  recolorKeepLuma(painted, coral, skinAmt, w, h);
-  recolorKeepLuma(painted, clothTgt, clothAmt, w, h);
+  recolorKeepLuma(painted, coral, skinPaintAmt, w, h);
+  recolorKeepLuma(painted, clothTgt, clothPaintAmt, w, h);
 
   for (let i = 0; i < w * h; i++) {
     const mix = clamp(skinAmt[i]! + clothAmt[i]!, 0, 1) * 0.52;
@@ -718,12 +911,12 @@ export function gradeBodyImageData(
   }
 }
 
-function asciiGlyphColor(
+function asciiGlyphRgb(
   cell: Uint8ClampedArray,
   cellW: number,
   cellH: number,
   lum: number
-): string {
+): [number, number, number] {
   let mr = 0,
     mg = 0,
     mb = 0,
@@ -744,11 +937,43 @@ function asciiGlyphColor(
   if (s < 16) s = Math.min(18, s * 1.08 + 1);
   else s = Math.min(230, s * 1.18 + 4);
   v = clamp(210 + 40 * lum, 210, 248);
-  const [r, g, b] = hsvToRgb(h, s, v);
-  return `rgb(${r},${g},${b})`;
+  return hsvToRgb(h, s, v);
 }
 
-let asciiFont = "11px ui-monospace, Menlo, Monaco, monospace";
+const ASCII_FONT_SIZE = ASCII_CELL - 1;
+const glyphMaskCache = new Map<string, Uint8Array>();
+let glyphScratchCtx: CanvasRenderingContext2D | null = null;
+
+/** Solid glyph stamps from Menlo stroke+fill (avoids dim stacked canvas AA). */
+function glyphMask(ch: string): Uint8Array {
+  const cached = glyphMaskCache.get(ch);
+  if (cached) return cached;
+  if (!glyphScratchCtx) {
+    const scratch = document.createElement("canvas");
+    scratch.width = ASCII_CELL;
+    scratch.height = ASCII_CELL;
+    glyphScratchCtx = scratch.getContext("2d")!;
+  }
+  const ctx = glyphScratchCtx;
+  ctx.clearRect(0, 0, ASCII_CELL, ASCII_CELL);
+  ctx.fillStyle = "#000";
+  ctx.fillRect(0, 0, ASCII_CELL, ASCII_CELL);
+  ctx.fillStyle = "#fff";
+  ctx.font = `${ASCII_FONT_SIZE}px Menlo, "Menlo Regular", ui-monospace, monospace`;
+  ctx.textBaseline = "top";
+  ctx.lineWidth = 2;
+  ctx.strokeStyle = "#fff";
+  ctx.strokeText(ch, 0, -1);
+  ctx.fillText(ch, 0, -1);
+  const d = ctx.getImageData(0, 0, ASCII_CELL, ASCII_CELL).data;
+  const mask = new Uint8Array(ASCII_CELL * ASCII_CELL);
+  for (let i = 0; i < mask.length; i++) {
+    const p = i * 4;
+    mask[i] = d[p]! + d[p + 1]! + d[p + 2]! > 72 ? 1 : 0;
+  }
+  glyphMaskCache.set(ch, mask);
+  return mask;
+}
 
 export function renderAsciiBackground(
   clean: CanvasImageSource,
@@ -757,15 +982,19 @@ export function renderAsciiBackground(
 ): HTMLCanvasElement {
   const src = drawSourceToCanvas(clean, w, h);
   const sctx = src.getContext("2d")!;
-  const full = sctx.getImageData(0, 0, w, h);
   const c = document.createElement("canvas");
   c.width = w;
   c.height = h;
   const ctx = c.getContext("2d")!;
-  ctx.fillStyle = "rgb(4,5,8)";
-  ctx.fillRect(0, 0, w, h);
-  ctx.font = asciiFont;
-  ctx.textBaseline = "top";
+  const out = ctx.createImageData(w, h);
+  const od = out.data;
+  for (let i = 0; i < w * h; i++) {
+    const p = i * 4;
+    od[p] = 4;
+    od[p + 1] = 5;
+    od[p + 2] = 8;
+    od[p + 3] = 255;
+  }
   const ramp = ASCII_RAMP;
   const last = ramp.length - 1;
   for (let y0 = 0; y0 < h; y0 += ASCII_CELL) {
@@ -782,15 +1011,24 @@ export function renderAsciiBackground(
           255;
       }
       const lum = sum / (cell.length / 4);
-      const chIdx = ramp[Math.min(last, Math.round(lum * last))]!;
+      const chIdx = ramp[Math.min(last, Math.floor(lum * last + 0.5))]!;
       if (chIdx === " ") continue;
-      ctx.fillStyle = asciiGlyphColor(cell, cw, ch, lum);
-      ctx.strokeStyle = ctx.fillStyle;
-      ctx.lineWidth = 1;
-      ctx.strokeText(chIdx, x0, y0 - 1);
-      ctx.fillText(chIdx, x0, y0 - 1);
+      const [r, g, b] = asciiGlyphRgb(cell, cw, ch, lum);
+      const mask = glyphMask(chIdx);
+      for (let yy = 0; yy < ch; yy++) {
+        const rowBase = (y0 + yy) * w + x0;
+        const maskRow = yy * ASCII_CELL;
+        for (let xx = 0; xx < cw; xx++) {
+          if (!mask[maskRow + xx]) continue;
+          const p = (rowBase + xx) * 4;
+          od[p] = r;
+          od[p + 1] = g;
+          od[p + 2] = b;
+        }
+      }
     }
   }
+  ctx.putImageData(out, 0, 0);
   return c;
 }
 
