@@ -130,6 +130,23 @@ function drawSourceToCanvas(
   return c;
 }
 
+function isSized2dCanvas(
+  src: CanvasImageSource,
+  w: number,
+  h: number
+): src is HTMLCanvasElement & { width: number; height: number } {
+  const c = src as {
+    width?: number;
+    height?: number;
+    getContext?: (id: string) => unknown;
+  };
+  return (
+    typeof c.getContext === "function" &&
+    c.width === w &&
+    c.height === h
+  );
+}
+
 function alphaGridFromMatte(
   matte: CanvasImageSource | null | undefined,
   w: number,
@@ -137,11 +154,7 @@ function alphaGridFromMatte(
 ): Float32Array | null {
   if (!matte) return null;
   let img: ImageData;
-  if (
-    matte instanceof HTMLCanvasElement &&
-    matte.width === w &&
-    matte.height === h
-  ) {
+  if (isSized2dCanvas(matte, w, h)) {
     img = matte.getContext("2d")!.getImageData(0, 0, w, h);
   } else {
     const c = drawSourceToCanvas(matte, w, h);
@@ -382,6 +395,9 @@ function regionForMask(mask: Uint8Array, w: number, h: number, pad: number): Reg
   };
 }
 
+let growFrontierA: Int32Array | null = null;
+let growFrontierB: Int32Array | null = null;
+
 /** cv2.dilate(seed) & allow — matches render_stills.grow(). */
 function growMask(
   seed: Uint8Array,
@@ -392,18 +408,26 @@ function growMask(
   box: RegionBox
 ): Uint8Array {
   const cur = new Uint8Array(w * h);
-  let frontier: number[] = [];
+  const maxN = w * h;
+  if (!growFrontierA || growFrontierA.length < maxN) {
+    growFrontierA = new Int32Array(maxN);
+    growFrontierB = new Int32Array(maxN);
+  }
+  let curF = growFrontierA;
+  let nextF = growFrontierB;
+  let curLen = 0;
   for (let y = box.y0; y <= box.y1; y++) {
     for (let x = box.x0; x <= box.x1; x++) {
       const i = y * w + x;
       if (!seed[i]) continue;
       cur[i] = 1;
-      frontier.push(i);
+      curF[curLen++] = i;
     }
   }
   for (let t = 0; t < iters; t++) {
-    const next: number[] = [];
-    for (const i of frontier) {
+    let nextLen = 0;
+    for (let fi = 0; fi < curLen; fi++) {
+      const i = curF[fi]!;
       const y = (i / w) | 0;
       const x = i % w;
       for (let dy = -1; dy <= 1; dy++) {
@@ -426,13 +450,16 @@ function growMask(
           const j = yy * w + xx;
           if (allow[j] && !cur[j]) {
             cur[j] = 1;
-            next.push(j);
+            nextF[nextLen++] = j;
           }
         }
       }
     }
-    if (!next.length) break;
-    frontier = next;
+    if (!nextLen) break;
+    const swap = curF;
+    curF = nextF;
+    nextF = swap;
+    curLen = nextLen;
   }
   return cur;
 }
@@ -656,6 +683,11 @@ function classifyRegions(
 
   let yTop = h;
   let yBot = 0;
+  const blueSeed = new Uint8Array(w * h);
+  const paleSeed = new Uint8Array(w * h);
+  const darkMass = new Uint8Array(w * h);
+  const blueAllow = new Uint8Array(w * h);
+  const paleAllow = new Uint8Array(w * h);
   for (let y = box.y0; y <= box.y1; y++) {
     const row = y * w;
     for (let x = box.x0; x <= box.x1; x++) {
@@ -672,46 +704,16 @@ function classifyRegions(
       const [, s, v] = rgbToHsv(r, g, b);
       hsvS[i] = s;
       hsvV[i] = v;
-      crMap[i] = rgbYCrcb(r, g, b).cr;
+      const cr = rgbYCrcb(r, g, b).cr;
+      crMap[i] = cr;
+      if (b > r + 16 && cr < 130 && s > 36) blueSeed[i] = 1;
+      if (v > 146 && s < 50 && cr < 141) paleSeed[i] = 1;
+      if (v < 58) darkMass[i] = 1;
+      if (b > r + 10 && cr < 132 && s > 28) blueAllow[i] = 1;
+      if (v > 112 && s < 68 && cr < 144) paleAllow[i] = 1;
     }
   }
   const bodyH = Math.max(1, yBot - yTop);
-
-  const blueSeed = new Uint8Array(w * h);
-  const paleSeed = new Uint8Array(w * h);
-  const darkMass = new Uint8Array(w * h);
-  for (let y = box.y0; y <= box.y1; y++) {
-    const row = y * w;
-    for (let x = box.x0; x <= box.x1; x++) {
-      const i = row + x;
-      if (!person[i]) continue;
-    const r = rMap[i]!;
-    const b = bMap[i]!;
-    const cr = crMap[i]!;
-    const s = hsvS[i]!;
-    const v = hsvV[i]!;
-    if (b > r + 16 && cr < 130 && s > 36) blueSeed[i] = 1;
-    if (v > 146 && s < 50 && cr < 141) paleSeed[i] = 1;
-    if (v < 58) darkMass[i] = 1;
-    }
-  }
-
-  const blueAllow = new Uint8Array(w * h);
-  const paleAllow = new Uint8Array(w * h);
-  for (let y = box.y0; y <= box.y1; y++) {
-    const row = y * w;
-    for (let x = box.x0; x <= box.x1; x++) {
-      const i = row + x;
-      if (!person[i]) continue;
-    const r = rMap[i]!;
-    const b = bMap[i]!;
-    const cr = crMap[i]!;
-    const s = hsvS[i]!;
-    const v = hsvV[i]!;
-    if (b > r + 10 && cr < 132 && s > 28) blueAllow[i] = 1;
-    if (v > 112 && s < 68 && cr < 144) paleAllow[i] = 1;
-    }
-  }
   const blueKit = growMask(blueSeed, blueAllow, w, h, 10, box);
   const paleKit = growMask(paleSeed, paleAllow, w, h, 20, box);
 
@@ -829,6 +831,10 @@ function classifyRegions(
   };
 }
 
+let falloffPaddedMask: Uint8Array | null = null;
+let falloffPaddedDist: Float32Array | null = null;
+let falloffFallBuf: Float32Array | null = null;
+
 function interiorFalloffBox(
   alpha: Float32Array,
   w: number,
@@ -842,7 +848,13 @@ function interiorFalloffBox(
   const y1 = Math.min(h - 1, box.y1 + pad);
   const bw = x1 - x0 + 1;
   const bh = y1 - y0 + 1;
-  const mask = new Uint8Array(bw * bh);
+  const pn = bw * bh;
+  if (!falloffPaddedMask || falloffPaddedMask.length < pn) {
+    falloffPaddedMask = new Uint8Array(pn);
+    falloffPaddedDist = new Float32Array(pn);
+  }
+  const mask = falloffPaddedMask;
+  const dist = falloffPaddedDist!;
   for (let y = y0; y <= y1; y++) {
     const dstRow = (y - y0) * bw;
     const srcRow = y * w;
@@ -850,8 +862,7 @@ function interiorFalloffBox(
       mask[dstRow + (x - x0)] = alpha[srcRow + x]! > 0.4 ? 1 : 0;
     }
   }
-  const dist = new Float32Array(bw * bh);
-  for (let i = 0; i < bw * bh; i++) dist[i] = mask[i] ? 9999 : 0;
+  for (let i = 0; i < pn; i++) dist[i] = mask[i] ? 9999 : 0;
   for (let y = 0; y < bh; y++) {
     for (let x = 0; x < bw; x++) {
       const i = y * bw + x;
@@ -872,7 +883,11 @@ function interiorFalloffBox(
   }
   const pbw = box.x1 - box.x0 + 1;
   const pbh = box.y1 - box.y0 + 1;
-  const fall = new Float32Array(pbw * pbh);
+  const fn = pbw * pbh;
+  if (!falloffFallBuf || falloffFallBuf.length < fn) {
+    falloffFallBuf = new Float32Array(fn);
+  }
+  const fall = falloffFallBuf.subarray(0, fn);
   for (let y = box.y0; y <= box.y1; y++) {
     const srcRow = (y - y0) * bw;
     const ly = (y - box.y0) * pbw;
@@ -971,11 +986,10 @@ function recolorKeepLumaAt(
   sg: number,
   sb: number,
   target: [number, number, number],
-  a: number
+  a: number,
+  tgtY = Math.max(1, luminance(target[0], target[1], target[2]))
 ): [number, number, number] {
   if (a <= 0) return [sr, sg, sb];
-  let tgtY = luminance(target[0], target[1], target[2]);
-  tgtY = Math.max(1, tgtY);
   const pixY = luminance(sr, sg, sb);
   const paintedR = target[0] * (pixY / tgtY);
   const paintedG = target[1] * (pixY / tgtY);
@@ -1415,9 +1429,11 @@ export type GradeBodyProfile = {
   snapshotMs: number;
   downsampleMs: number;
   classifySmallMs: number;
+  classifyUpsampleMs: number;
   boxMasksMs: number;
   coralTargetsMs: number;
   hsvSmallMs: number;
+  paintFalloffMs: number;
   paintBlendMs: number;
 };
 
@@ -1433,14 +1449,13 @@ export function gradeBodyImageData(
   palette: ScenePalette,
   profile?: GradeBodyProfile
 ): void {
-  let t0 = performance.now();
-  const orig = new Uint8ClampedArray(data);
-  if (profile) profile.snapshotMs = profileTick(t0);
   if (h > KYLEE_GRADE_MAX_H) {
+    if (profile) profile.snapshotMs = 0;
+    let t0 = performance.now();
     const personBool = boolFromAlpha(alpha, w, h, 0.28);
     const personBox = regionForMask(personBool, w, h, 22);
     t0 = performance.now();
-    const small = downsampleForGrade(orig, alpha, w, h, KYLEE_GRADE_MAX_H);
+    const small = downsampleForGrade(data, alpha, w, h, KYLEE_GRADE_MAX_H);
     if (profile) profile.downsampleMs = profileTick(t0);
     t0 = performance.now();
     const regionsSmall = classifyRegions(
@@ -1450,6 +1465,7 @@ export function gradeBodyImageData(
       small.h
     );
     if (profile) profile.classifySmallMs = profileTick(t0);
+    if (profile) profile.classifyUpsampleMs = 0;
     const sampleGrid = maskSampleGrid(
       personBox,
       small.w,
@@ -1468,7 +1484,7 @@ export function gradeBodyImageData(
     if (profile) profile.boxMasksMs = profileTick(t0);
     t0 = performance.now();
     const { coral, clothTgt } = coralClothTargets(
-      orig,
+      data,
       alpha,
       w,
       h,
@@ -1497,7 +1513,7 @@ export function gradeBodyImageData(
     t0 = performance.now();
     gradeBodyPaintBlendFromSmall(
       data,
-      orig,
+      data,
       alpha,
       w,
       h,
@@ -1508,11 +1524,14 @@ export function gradeBodyImageData(
       coral,
       clothTgt,
       sampleGrid,
-      boxMasks
+      boxMasks,
+      profile
     );
-    if (profile) profile.paintBlendMs = profileTick(t0);
     return;
   }
+  let t0 = performance.now();
+  const orig = new Uint8ClampedArray(data);
+  if (profile) profile.snapshotMs = profileTick(t0);
   const graded = gradeBodyHsvPlate(orig, alpha, w, h, palette);
   gradeBodyPaintBlend(
     data,
@@ -1640,9 +1659,18 @@ function gradeBodyPaintBlendFromSmall(
   coral: [number, number, number],
   clothTgt: [number, number, number],
   sampleGrid: MaskSampleGrid,
-  boxMasks: BoxRegionMasks
+  boxMasks: BoxRegionMasks,
+  profile?: GradeBodyProfile
 ): void {
-  const { fall, bw } = interiorFalloffBox(alpha, w, h, personBox);
+  let t0 = performance.now();
+  const { fall } = interiorFalloffBox(alpha, w, h, personBox);
+  if (profile) profile.paintFalloffMs = profileTick(t0);
+  t0 = performance.now();
+  const coralTgtY = Math.max(1, luminance(coral[0], coral[1], coral[2]));
+  const clothTgtY = Math.max(
+    1,
+    luminance(clothTgt[0], clothTgt[1], clothTgt[2])
+  );
   const { rowSy, colSx, pbw, pbh } = sampleGrid;
   for (let yi = 0; yi < pbh; yi++) {
     const y = personBox.y0 + yi;
@@ -1652,11 +1680,9 @@ function gradeBodyPaintBlendFromSmall(
     for (let xi = 0; xi < pbw; xi++) {
       const x = personBox.x0 + xi;
       const i = row + x;
-      const skM = boxMasks.skin[li + xi]!;
-      const clM = boxMasks.cloth[li + xi]!;
-      const f = fallBoxAt(fall, bw, personBox, x, y);
-      const sk = skM * f;
-      const cl = clM * f;
+      const f = fall[li + xi]!;
+      const sk = boxMasks.skin[li + xi]! * f;
+      const cl = boxMasks.cloth[li + xi]! * f;
       if (sk <= 0.01 && cl <= 0.01) continue;
       const person = clamp(alpha[i]!, 0, 1);
       if (person <= 0) continue;
@@ -1670,10 +1696,26 @@ function gradeBodyPaintBlendFromSmall(
         orig[p + 2]!,
       ] as [number, number, number];
       const skinA = sk * 0.78;
-      if (skinA > 0) [pr, pg, pb] = recolorKeepLumaAt(pr, pg, pb, coral, skinA);
+      if (skinA > 0) {
+        [pr, pg, pb] = recolorKeepLumaAt(
+          pr,
+          pg,
+          pb,
+          coral,
+          skinA,
+          coralTgtY
+        );
+      }
       const clothA = cl * 0.68;
       if (clothA > 0) {
-        [pr, pg, pb] = recolorKeepLumaAt(pr, pg, pb, clothTgt, clothA);
+        [pr, pg, pb] = recolorKeepLumaAt(
+          pr,
+          pg,
+          pb,
+          clothTgt,
+          clothA,
+          clothTgtY
+        );
       }
       const outR = gr * (1 - mix) + pr * mix;
       const outG = gg * (1 - mix) + pg * mix;
@@ -1683,6 +1725,7 @@ function gradeBodyPaintBlendFromSmall(
       out[p + 2] = clamp(out[p + 2]! * (1 - person) + outB * person, 0, 255);
     }
   }
+  if (profile) profile.paintBlendMs = profileTick(t0);
 }
 
 function gradeBodyPaintBlend(
@@ -2162,9 +2205,11 @@ export function profileKyleeBodyGradedPeekPlate(
     snapshotMs: 0,
     downsampleMs: 0,
     classifySmallMs: 0,
+    classifyUpsampleMs: 0,
     boxMasksMs: 0,
     coralTargetsMs: 0,
     hsvSmallMs: 0,
+    paintFalloffMs: 0,
     paintBlendMs: 0,
   };
   const tAll = performance.now();
