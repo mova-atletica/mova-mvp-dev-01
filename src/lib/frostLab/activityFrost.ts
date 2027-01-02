@@ -2,10 +2,16 @@ import type { OpenMoveActivityHydration } from "../loadActivityHydration";
 import type { VisualOverlayPreset } from "../visualOverlayPreset";
 import type { PoseKeypoint } from "./poseMusic";
 import { FROST_H, FROST_W } from "./types";
-import { defaultFrostKnobs, defaultOverlayLayer } from "./defaults";
+import { defaultFrostKnobs, defaultOverlayLayer, mergeKnobs } from "./defaults";
+import { kyleeFrostKnobsPatch } from "./kyleeFrostLook";
 import type { FrostKnobs, FrostOverlayLayer } from "./types";
 
 /** Defaults tuned for activity video (temporal ghost frames, no rembg). */
+/** Kylee first-look defaults: body grade peek, color frost, skeleton overlays off. */
+export function kyleeActivityFrostKnobs(): FrostKnobs {
+  return mergeKnobs(activityFrostKnobs(), kyleeFrostKnobsPatch());
+}
+
 export function activityFrostKnobs(): FrostKnobs {
   const base = defaultFrostKnobs();
   return {

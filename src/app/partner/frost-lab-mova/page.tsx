@@ -14,9 +14,15 @@ import {
   activityFrostKnobs,
   captureVideoFrame,
   ghostFramesFromHistory,
+  kyleeActivityFrostKnobs,
   overlaysFromVisualConfig,
   pushGhostHistory,
 } from "../../../lib/frostLab/activityFrost";
+import {
+  isValidBackgroundPairing,
+  MOVA_BEHIND_SOURCE_OPTIONS,
+  MOVA_PEEK_SOURCE_OPTIONS,
+} from "../../../lib/frostLab/kyleeFrostLook";
 import {
   composeFrostFrame,
   type FrostAssets,
@@ -444,6 +450,9 @@ function FrostLabMovaInner() {
     useState<AnatomyBatchProgress | null>(null);
   const [anatomyWarm, setAnatomyWarm] = useState({ warm: 0, available: 0 });
   const [anatomyFrameNote, setAnatomyFrameNote] = useState("");
+  const [pairingNote, setPairingNote] = useState("");
+  const [composeMs, setComposeMs] = useState<number | null>(null);
+  const composeMsEmaRef = useRef(0);
 
   const videoRef = useRef<HTMLVideoElement>(null);
   const canvasRef = useRef<HTMLCanvasElement>(null);
@@ -687,7 +696,60 @@ function FrostLabMovaInner() {
       durationSec: video.duration || null,
       playbackPixelSize: hydration?.playbackPixelSize ?? null,
     };
+    const t0 = performance.now();
     composeFrostFrame(canvas, assets, deferredKnobs);
+    const ms = performance.now() - t0;
+    composeMsEmaRef.current =
+      composeMsEmaRef.current === 0
+        ? ms
+        : composeMsEmaRef.current * 0.85 + ms * 0.15;
+    setComposeMs(composeMsEmaRef.current);
+  };
+
+  const peekSourceOptions = MOVA_PEEK_SOURCE_OPTIONS.map((opt) => ({
+    ...opt,
+    disabled: !isValidBackgroundPairing(opt.value, knobs.behind.source),
+  }));
+
+  const behindSourceOptions = MOVA_BEHIND_SOURCE_OPTIONS.map((opt) => ({
+    ...opt,
+    disabled: !isValidBackgroundPairing(knobs.peek.source, opt.value),
+  }));
+
+  const applyPeekSource = (source: FrostSource) => {
+    if (!isValidBackgroundPairing(source, knobs.behind.source)) {
+      setPairingNote(
+        "Stylized peek cannot match stylized frost (ASCII on ASCII, bands on bands). Scene on scene is OK."
+      );
+      return;
+    }
+    setPairingNote("");
+    const graded =
+      source === "body_graded" ||
+      source === "ascii_graded" ||
+      source === "color_bands_graded";
+    updateKnobs({
+      peek: {
+        ...knobs.peek,
+        source,
+        ...(graded ? { grade: "none", gradeStrength: 0 } : {}),
+      },
+      ...(source === "skeleton_anatomy" ? { anatomyStyle: "xray" } : {}),
+    });
+  };
+
+  const applyBehindSource = (source: FrostSource) => {
+    if (!isValidBackgroundPairing(knobs.peek.source, source)) {
+      setPairingNote(
+        "Stylized frost cannot match stylized peek. Pick scene, ASCII, or bands on only one side."
+      );
+      return;
+    }
+    setPairingNote("");
+    updateKnobs({
+      behind: { ...knobs.behind, source },
+      ...(source === "skeleton_anatomy" ? { anatomyStyle: "xray" } : {}),
+    });
   };
 
   // Scrub / play loop
@@ -1040,6 +1102,17 @@ function FrostLabMovaInner() {
       if (!incoming?.peek || !incoming?.behind) {
         throw new Error("Not a frost knob set (need peek + behind)");
       }
+      if (
+        !isValidBackgroundPairing(
+          incoming.peek.source,
+          incoming.behind.source
+        )
+      ) {
+        throw new Error(
+          "Invalid peek/behind pairing (stylized sources cannot match)"
+        );
+      }
+      setPairingNote("");
       setKnobs(mergeKnobs(activityFrostKnobs(), incoming));
       setStatus(`Loaded ${file.name}`);
     } catch (e) {
@@ -1065,6 +1138,9 @@ function FrostLabMovaInner() {
               </h1>
               <span className="text-[10px] text-[color:var(--muted-foreground)]">
                 {status || "Pick an activity"}
+                {composeMs != null
+                  ? ` · compose ~${composeMs.toFixed(1)}ms`
+                  : ""}
               </span>
             </div>
             <div
@@ -1371,25 +1447,16 @@ function FrostLabMovaInner() {
                 updateKnobs({ peek: { ...knobs.peek, hFrac } })
               }
             />
+            {pairingNote ? (
+              <p className="text-[10px] text-amber-600">{pairingNote}</p>
+            ) : null}
             <label className="block space-y-1 text-xs">
               <span>Peek source</span>
               <ExportPanelSelect
                 aria-label="Peek source"
                 value={knobs.peek.source}
-                onSelect={(v) => {
-                  const source = v as FrostSource;
-                  updateKnobs({
-                    peek: { ...knobs.peek, source },
-                    ...(source === "skeleton_anatomy"
-                      ? { anatomyStyle: "xray" }
-                      : {}),
-                  });
-                }}
-                options={[
-                  { value: "clean", label: "clean (video frame)" },
-                  { value: "ghost", label: "ghost (frame lag / trails)" },
-                  { value: "skeleton_anatomy", label: "skeleton (anatomical)" },
-                ]}
+                onSelect={(v) => applyPeekSource(v as FrostSource)}
+                options={peekSourceOptions}
               />
             </label>
             {anatomySourceOn && (
@@ -1482,20 +1549,8 @@ function FrostLabMovaInner() {
               <ExportPanelSelect
                 aria-label="Behind source"
                 value={knobs.behind.source}
-                onSelect={(v) => {
-                  const source = v as FrostSource;
-                  updateKnobs({
-                    behind: { ...knobs.behind, source },
-                    ...(source === "skeleton_anatomy"
-                      ? { anatomyStyle: "xray" }
-                      : {}),
-                  });
-                }}
-                options={[
-                  { value: "clean", label: "clean" },
-                  { value: "ghost", label: "ghost (frame lag / trails)" },
-                  { value: "skeleton_anatomy", label: "skeleton (anatomical)" },
-                ]}
+                onSelect={(v) => applyBehindSource(v as FrostSource)}
+                options={behindSourceOptions}
               />
             </label>
             <label className="flex items-center gap-2 text-xs">
@@ -1749,13 +1804,28 @@ function FrostLabMovaInner() {
               />
               Invert whole frame (B/W luminance)
             </label>
-            <button
-              type="button"
-              className="text-xs underline"
-              onClick={() => setKnobs(activityFrostKnobs())}
-            >
-              Reset knobs
-            </button>
+            <div className="flex flex-wrap gap-3">
+              <button
+                type="button"
+                className="text-xs underline"
+                onClick={() => {
+                  setPairingNote("");
+                  setKnobs(kyleeActivityFrostKnobs());
+                }}
+              >
+                Kylee look preset
+              </button>
+              <button
+                type="button"
+                className="text-xs underline"
+                onClick={() => {
+                  setPairingNote("");
+                  setKnobs(activityFrostKnobs());
+                }}
+              >
+                Reset knobs
+              </button>
+            </div>
           </section>
         </div>
       </div>

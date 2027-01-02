@@ -1,6 +1,16 @@
 /** Frost-lab recipe — shared with scripts/scan-truth recipes/*.json */
 
-export type FrostSource = "clean" | "skeleton" | "skeleton_anatomy" | "ghost";
+export type FrostSource =
+  | "clean"
+  | "scene"
+  | "body_graded"
+  | "ascii"
+  | "ascii_graded"
+  | "color_bands"
+  | "color_bands_graded"
+  | "skeleton"
+  | "skeleton_anatomy"
+  | "ghost";
 /** Anatomical plate look. Gray is the fit proof; x-ray, metallic, and bone are display styles. */
 export type AnatomyStyle = "gray" | "xray" | "metallic" | "bone";
 

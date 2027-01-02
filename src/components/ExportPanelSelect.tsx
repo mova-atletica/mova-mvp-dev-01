@@ -12,7 +12,7 @@ import { MovaPopoverMotionInner } from "./MovaPopoverMotionInner";
 
 interface ExportPanelSelectProps {
   value: string;
-  options: Array<{ value: string; label: string }>;
+  options: Array<{ value: string; label: string; disabled?: boolean }>;
   onSelect: (value: string) => void;
   /** Extra classes on the trigger (e.g. width). */
   triggerClassName?: string;
@@ -119,7 +119,7 @@ export default function ExportPanelSelect({
                   aria-label={searchPlaceholder}
                   className="w-full rounded-md border border-border-theme bg-[color:color-mix(in_srgb,var(--foreground)_5%,transparent)] px-2 py-1.5 text-[11px] text-[color:var(--foreground)] outline-none placeholder:text-[color:var(--muted-foreground)] focus:border-[color:var(--foreground)]"
                   onKeyDown={(e) => {
-                    if (e.key === "Enter" && filtered[0]) {
+                    if (e.key === "Enter" && filtered[0] && !filtered[0].disabled) {
                       e.preventDefault();
                       onSelect(filtered[0].value);
                       setOpen(false);
@@ -137,12 +137,14 @@ export default function ExportPanelSelect({
                 <div
                   key={opt.value}
                   role="menuitem"
+                  aria-disabled={opt.disabled ? true : undefined}
                   className={`${exportPanelDropdownMenuItemClass} ${index === filtered.length - 1 ? "border-b-0" : ""} ${
                     value === opt.value
                       ? "bg-[color:color-mix(in_srgb,var(--foreground)_12%,transparent)]"
                       : ""
-                  }`}
+                  } ${opt.disabled ? "cursor-not-allowed opacity-40 pointer-events-none" : ""}`}
                   onClick={() => {
+                    if (opt.disabled) return;
                     onSelect(opt.value);
                     setOpen(false);
                   }}
