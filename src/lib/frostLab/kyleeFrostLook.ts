@@ -409,12 +409,12 @@ function growMask(
 ): Uint8Array {
   const cur = new Uint8Array(w * h);
   const maxN = w * h;
-  if (!growFrontierA || growFrontierA.length < maxN) {
+  if (!growFrontierA || !growFrontierB || growFrontierA.length < maxN) {
     growFrontierA = new Int32Array(maxN);
     growFrontierB = new Int32Array(maxN);
   }
-  let curF = growFrontierA;
-  let nextF = growFrontierB;
+  let curF: Int32Array = growFrontierA;
+  let nextF: Int32Array = growFrontierB;
   let curLen = 0;
   for (let y = box.y0; y <= box.y1; y++) {
     for (let x = box.x0; x <= box.x1; x++) {
